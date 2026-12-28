@@ -27,6 +27,8 @@ button.nome.rosa{background:#ffe6f1;border-color:#ff8fbf;color:#7a1145}
 button.nome.rosa .small{color:#b05a85}
 button.nome.giallo{background:#fff3d6;border-color:#f5a400;color:#5c3d00}
 button.nome.giallo .small{color:#9a7a33}
+button.nome.nero{background:#333;border-color:#000;color:#fff}
+button.nome.nero .small{color:#ccc}
 button.grande{font-size:26px;padding:24px 6px;border-radius:14px}
 button.malattia{background:#ff7a00;color:#fff}
 button.cent04{background:#7b2fbf;color:#fff}
@@ -83,15 +85,14 @@ function oggi(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth(
 function meseOra(){return oggi().slice(0,7)}
 function ora(){const d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
 function apriOperaio(id){selezionato=id;schedaTipo=null;schedaOra=null;schedaCantiere=null;render()}
-function timbraRuolo(u){return u && ["operaio","amministrazione","admin"].includes(u.ruolo)}
+function isCapo(u){return u && ["admin","amministrazione","geometra"].includes(u.ruolo)}
 function dipendenti(){
-  const ordine={admin:0,amministrazione:1,operaio:2};
-  return utenti.filter(timbraRuolo)
-    .sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
+  const ordine={admin:0,amministrazione:1,geometra:2,operaio:3};
+  return [...utenti].sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
 }
 function cantierePartenza(){
   if(cantiereQr) return cantiereQr;
-  if(io && (io.ruolo==="amministrazione"||io.ruolo==="admin")) return "Ufficio";
+  if(isCapo(io)) return "Ufficio";
   return "";
 }
 function giaIcona(){return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone===true}
@@ -114,12 +115,7 @@ firebase.auth().signInAnonymously().then(()=>{
   db.collection("timbrature").orderBy("creato","desc").limit(2000).onSnapshot(s=>{timbrature=s.docs.map(d=>({id:d.id,...d.data()}));render()});
   db.collection("richieste").orderBy("creato","desc").limit(1000).onSnapshot(s=>{richieste=s.docs.map(d=>({id:d.id,...d.data()}));render()});
 }).catch(e=>{document.getElementById("app").innerHTML="Errore di collegamento: "+esc(e.message)});
-function puoApprovare(r){
-  if(io.ruolo==="admin") return true;
-  if(io.ruolo==="geometra") return r.tipo==="materiale";
-  if(io.ruolo==="amministrazione") return ["assenza","malattia","permesso","104"].includes(r.tipo);
-  return false;
-}
+function puoApprovare(r){ return isCapo(io); }
 function timbratureOggi(id){
   return timbrature.filter(t=>t.utenteId===id && t.data===oggi())
     .sort((a,b)=>String(a.ora).localeCompare(String(b.ora)));
@@ -131,7 +127,7 @@ function schedaOperaio(u){
   const ultimaUscita=[...ts].reverse().find(t=>t.tipo==="uscita");
   if(!schedaTipo) schedaTipo=(!ultima||ultima.tipo==="uscita")?"entrata":"uscita";
   if(!schedaOra) schedaOra=ora();
-  if(!schedaCantiere) schedaCantiere=ultima?ultima.cantiere:((u.ruolo==="amministrazione"||u.ruolo==="admin")?"Ufficio":(cantieri[0]?cantieri[0].nome:"Sede"));
+  if(!schedaCantiere) schedaCantiere=ultima?ultima.cantiere:(isCapo(u)?"Ufficio":(cantieri[0]?cantieri[0].nome:"Sede"));
   let stato;
   if(!ultima) stato=`⚪ <b>Non ha ancora timbrato oggi</b>`;
   else if(ultima.tipo==="entrata") stato=`🟢 <b>È in cantiere: ${esc(ultima.cantiere)}</b><br>Entrato alle <b>${esc(ultima.ora)}</b>`;
@@ -140,7 +136,7 @@ function schedaOperaio(u){
   if(primaEntrata) riepilogo+=`<br>Prima entrata: <b>${esc(primaEntrata.ora)}</b> (${esc(primaEntrata.cantiere)})`;
   if(ultimaUscita) riepilogo+=`<br>Ultima uscita: <b>${esc(ultimaUscita.ora)}</b> (${esc(ultimaUscita.cantiere)})`;
   let timbraHtml="";
-  if(io.ruolo==="admin"){
+  if(isCapo(io)){
     const opzioni=cantieri.length?cantieri.map(c=>c.nome):["Sede"];
     timbraHtml=`<h3>Timbra per lui</h3>
     <div class="due">
@@ -213,7 +209,6 @@ function render(){
   const inAttesa=richieste.filter(r=>r.stato==="in attesa" && puoApprovare(r));
   const mieRichieste=richieste.filter(r=>r.utenteId===io.id);
   let h=bloccoInstalla();
-  if(timbraRuolo(io)){
   h+=`<div class="card">
     ${cantiereQr?`<div class="qrbanner">📷 Cantiere: <b>${esc(cantiereQr)}</b></div>`:""}
     <label>Dove sei</label>
@@ -231,23 +226,16 @@ function render(){
       <button class="cent04" onclick="richiestaAperta='104';render()">♿<br>104</button>
       <button class="permesso" onclick="richiestaAperta='permesso';render()">📋<br>PERMESSO</button>
     </div>
-    ${io.ruolo==="operaio"?`<button class="materiale" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>`:""}
+    <button class="materiale" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>
     ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
   </div>`+formRichiesta();
-  }
-  if(io.ruolo==="geometra"){
-  h+=`<div class="card">
-    <button class="materiale grande" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>
-    ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
-  </div>`+formRichiesta();
-  }
-  if(io.ruolo!=="operaio"){
+  if(isCapo(io)){
     const tutti=dipendenti();
     const presenti=tutti.filter(u=>{
       const ts=timbratureOggi(u.id);
       return ts.length && ts[ts.length-1].tipo==="entrata";
     });
-    const classe=u=>u.ruolo==="amministrazione"?"rosa":(u.ruolo==="admin"?"giallo":"");
+    const classe=u=>u.ruolo==="amministrazione"?"rosa":(u.ruolo==="admin"?"giallo":(u.ruolo==="geometra"?"nero":""));
     h+=`<div class="card"><h2>Presenti oggi (${presenti.length})</h2>
     <p class="small">Tocca un nome per vedere i dettagli.</p>
     ${presenti.map(u=>{const ts=timbratureOggi(u.id);const t=ts[ts.length-1];
@@ -264,9 +252,6 @@ function render(){
       <button class="verde" onclick="decidi('${r.id}','approvata')">Approva</button>
       <button class="rosso" onclick="decidi('${r.id}','rifiutata')">Rifiuta</button></div>`).join("") || '<p class="small">Niente in attesa.</p>'}
     </div>`;
-  }
-  if(io.ruolo==="admin" || io.ruolo==="amministrazione"){
-    const tutti=dipendenti();
     h+=`<div class="card"><h2>📧 Presenze del mese</h2>
       <label>Mese</label>
       <input id="mese" type="month" value="${meseOra()}">
@@ -290,8 +275,6 @@ function render(){
     h+=`<div class="card"><h2>Registro presenze</h2>
       ${timbrature.slice(0,50).map(t=>`<div class="riga">${esc(t.data)} ${esc(t.ora)} - <b>${esc(t.nome)}</b> ${esc(t.tipo)} - ${esc(t.cantiere)}${t.manuale?' <span class="badge">a mano</span>':''}</div>`).join("")}
     </div>`;
-  }
-  if(io.ruolo==="admin"){
     const ordine={admin:0,geometra:1,amministrazione:2,operaio:3};
     const persone=[...utenti].sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
     h+=`<div class="card"><h2>Gestione persone</h2>
@@ -301,6 +284,7 @@ function render(){
         <span class="pallino" style="background:#ff8fbf"></span>Amministrazione
         <span class="pallino" style="background:#d33"></span>Operai
       </div>
+      <p class="small">Si vedono solo i codici degli operai. I codici di admin, amministrazione e geometra sono nascosti.</p>
       <input id="unome" placeholder="Nome e cognome">
       <input id="ucodice" placeholder="Codice personale" inputmode="numeric">
       <select id="uruolo"><option value="operaio">Operaio</option>
@@ -308,7 +292,7 @@ function render(){
       <option value="amministrazione">Amministrazione</option>
       <option value="admin">Admin</option></select>
       <button onclick="aggiungiUtente()">Aggiungi persona</button>
-      ${persone.map(u=>`<div class="persona ${esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(u.ruolo)} - codice ${esc(u.codice)}<br>
+      ${persone.map(u=>`<div class="persona ${esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(u.ruolo)} - ${u.ruolo==="operaio" ? "codice "+esc(u.codice) : "🔒 codice nascosto"}<br>
         <button class="piccolo grigio" onclick="modificaPersona('${u.id}')">✏️ Modifica</button>
         ${u.id!==io.id?`<button class="piccolo rosso" onclick="cancellaPersona('${u.id}')">🗑️ Cancella</button>`:""}
       </div>`).join("")}
@@ -409,15 +393,19 @@ async function modificaPersona(id){
   const nome=prompt("Nome e cognome:",u.nome);
   if(nome===null) return;
   if(!nome.trim()) return alert("Il nome non puo essere vuoto");
-  const codice=prompt("Codice personale:",u.codice);
-  if(codice===null) return;
-  if(!codice.trim()) return alert("Il codice non puo essere vuoto");
-  if(utenti.some(x=>x.id!==id && x.codice===codice.trim())) return alert("Codice gia usato da un'altra persona");
+  let codice=u.codice;
+  if(u.ruolo==="operaio" || u.id===io.id){
+    codice=prompt("Codice personale:",u.codice);
+    if(codice===null) return;
+    if(!codice.trim()) return alert("Il codice non puo essere vuoto");
+    codice=codice.trim();
+    if(utenti.some(x=>x.id!==id && x.codice===codice)) return alert("Codice gia usato da un'altra persona");
+  }
   const ruolo=prompt("Ruolo: operaio, geometra, amministrazione, admin",u.ruolo);
   if(ruolo===null) return;
   if(!["operaio","geometra","amministrazione","admin"].includes(ruolo.trim())) return alert("Ruolo non valido");
-  await db.collection("utenti").doc(id).update({nome:nome.trim(),codice:codice.trim(),ruolo:ruolo.trim()});
-  if(id===io.id) localStorage.setItem("sama_codice",codice.trim());
+  await db.collection("utenti").doc(id).update({nome:nome.trim(),codice:codice,ruolo:ruolo.trim()});
+  if(id===io.id) localStorage.setItem("sama_codice",codice);
 }
 async function cancellaPersona(id){
   const u=utenti.find(x=>x.id===id);
