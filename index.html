@@ -89,6 +89,7 @@ function ora(){const d=new Date();return String(d.getHours()).padStart(2,"0")+":
 function apriOperaio(id){selezionato=id;schedaTipo=null;schedaOra=null;schedaCantiere=null;render()}
 function isCapo(u){return u && ["admin","amministrazione","geometra"].includes(u.ruolo)}
 function nomeRuolo(r){return r==="geometra"?"titolare":r}
+function vedeCodice(u){return io && (io.ruolo==="admin" || u.ruolo==="operaio")}
 function dipendenti(){
   const ordine={admin:0,amministrazione:1,geometra:2,operaio:3};
   return [...utenti].sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
@@ -308,7 +309,7 @@ function render(){
         <span class="pallino" style="background:#ff8fbf"></span>Amministrazione
         <span class="pallino" style="background:#d33"></span>Operai
       </div>
-      <p class="small">Si vedono solo i codici degli operai. I codici di admin, amministrazione e titolare sono nascosti.</p>
+      <p class="small">${io.ruolo==="admin" ? "Tu vedi tutti i codici. Sara, Giordana e Maurizio vedono solo quelli degli operai." : "Si vedono solo i codici degli operai. I codici di admin, amministrazione e titolare sono nascosti."}</p>
       <input id="unome" placeholder="Nome e cognome">
       <input id="ucodice" placeholder="Codice personale" inputmode="numeric">
       <select id="uruolo"><option value="operaio">Operaio</option>
@@ -316,7 +317,7 @@ function render(){
       <option value="amministrazione">Amministrazione</option>
       <option value="admin">Admin</option></select>
       <button onclick="aggiungiUtente()">Aggiungi persona</button>
-      ${persone.map(u=>`<div class="persona ${esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(nomeRuolo(u.ruolo))} - ${u.ruolo==="operaio" ? "codice "+esc(u.codice) : "🔒 codice nascosto"}<br>
+      ${persone.map(u=>`<div class="persona ${esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(nomeRuolo(u.ruolo))} - ${vedeCodice(u) ? "codice "+esc(u.codice) : "🔒 codice nascosto"}<br>
         <button class="piccolo grigio" onclick="modificaPersona('${u.id}')">✏️ Modifica</button>
         ${u.id!==io.id?`<button class="piccolo rosso" onclick="cancellaPersona('${u.id}')">🗑️ Cancella</button>`:""}
       </div>`).join("")}
@@ -420,7 +421,7 @@ async function modificaPersona(id){
   if(nome===null) return;
   if(!nome.trim()) return alert("Il nome non puo essere vuoto");
   let codice=u.codice;
-  if(u.ruolo==="operaio" || u.id===io.id){
+  if(vedeCodice(u) || u.id===io.id){
     codice=prompt("Codice personale:",u.codice);
     if(codice===null) return;
     if(!codice.trim()) return alert("Il codice non puo essere vuoto");
