@@ -25,6 +25,8 @@ button.nome{background:#ffecec;border:2px solid #d33;color:#a00;text-align:left;
 button.nome .small{color:#a55}
 button.nome.rosa{background:#ffe6f1;border-color:#ff8fbf;color:#7a1145}
 button.nome.rosa .small{color:#b05a85}
+button.nome.giallo{background:#fff3d6;border-color:#f5a400;color:#5c3d00}
+button.nome.giallo .small{color:#9a7a33}
 button.grande{font-size:26px;padding:24px 6px;border-radius:14px}
 button.malattia{background:#ff7a00;color:#fff}
 button.cent04{background:#7b2fbf;color:#fff}
@@ -81,8 +83,17 @@ function oggi(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth(
 function meseOra(){return oggi().slice(0,7)}
 function ora(){const d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
 function apriOperaio(id){selezionato=id;schedaTipo=null;schedaOra=null;schedaCantiere=null;render()}
-function timbraRuolo(u){return u && (u.ruolo==="operaio"||u.ruolo==="amministrazione")}
-function dipendenti(){return utenti.filter(timbraRuolo).sort((a,b)=>a.nome.localeCompare(b.nome))}
+function timbraRuolo(u){return u && ["operaio","amministrazione","admin"].includes(u.ruolo)}
+function dipendenti(){
+  const ordine={admin:0,amministrazione:1,operaio:2};
+  return utenti.filter(timbraRuolo)
+    .sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
+}
+function cantierePartenza(){
+  if(cantiereQr) return cantiereQr;
+  if(io && (io.ruolo==="amministrazione"||io.ruolo==="admin")) return "Ufficio";
+  return "";
+}
 function giaIcona(){return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone===true}
 function bloccoInstalla(){
   if(giaIcona()) return "";
@@ -120,7 +131,7 @@ function schedaOperaio(u){
   const ultimaUscita=[...ts].reverse().find(t=>t.tipo==="uscita");
   if(!schedaTipo) schedaTipo=(!ultima||ultima.tipo==="uscita")?"entrata":"uscita";
   if(!schedaOra) schedaOra=ora();
-  if(!schedaCantiere) schedaCantiere=ultima?ultima.cantiere:(cantieri[0]?cantieri[0].nome:"Sede");
+  if(!schedaCantiere) schedaCantiere=ultima?ultima.cantiere:((u.ruolo==="amministrazione"||u.ruolo==="admin")?"Ufficio":(cantieri[0]?cantieri[0].nome:"Sede"));
   let stato;
   if(!ultima) stato=`⚪ <b>Non ha ancora timbrato oggi</b>`;
   else if(ultima.tipo==="entrata") stato=`🟢 <b>È in cantiere: ${esc(ultima.cantiere)}</b><br>Entrato alle <b>${esc(ultima.ora)}</b>`;
@@ -195,8 +206,9 @@ function render(){
     selezionato=null;
   }
   const mieOggi=timbratureOggi(io.id);
+  const partenza=cantierePartenza();
   const opzioniCantieri = cantieri.length
-    ? cantieri.map(c=>`<option ${c.nome===cantiereQr?"selected":""}>${esc(c.nome)}</option>`).join("")
+    ? cantieri.map(c=>`<option ${c.nome===partenza?"selected":""}>${esc(c.nome)}</option>`).join("")
     : `<option>Sede</option>`;
   const inAttesa=richieste.filter(r=>r.stato==="in attesa" && puoApprovare(r));
   const mieRichieste=richieste.filter(r=>r.utenteId===io.id);
@@ -204,7 +216,7 @@ function render(){
   if(timbraRuolo(io)){
   h+=`<div class="card">
     ${cantiereQr?`<div class="qrbanner">📷 Cantiere: <b>${esc(cantiereQr)}</b></div>`:""}
-    <label>Cantiere</label>
+    <label>Dove sei</label>
     <select id="cantiere" style="font-size:20px;padding:16px">${opzioniCantieri}</select>
     <div class="due">
       <button class="grande verde" onclick="timbra('entrata')">🟢<br>ENTRATA</button>
@@ -235,16 +247,17 @@ function render(){
       const ts=timbratureOggi(u.id);
       return ts.length && ts[ts.length-1].tipo==="entrata";
     });
+    const classe=u=>u.ruolo==="amministrazione"?"rosa":(u.ruolo==="admin"?"giallo":"");
     h+=`<div class="card"><h2>Presenti oggi (${presenti.length})</h2>
     <p class="small">Tocca un nome per vedere i dettagli.</p>
     ${presenti.map(u=>{const ts=timbratureOggi(u.id);const t=ts[ts.length-1];
-      return `<button class="nome ${u.ruolo==="amministrazione"?"rosa":""}" onclick="apriOperaio('${u.id}')">🟢 <b>${esc(u.nome)}</b><br><span class="small">${esc(t.cantiere)} dalle ${esc(t.ora)}</span></button>`}).join("") || '<p class="small">Nessuno presente al momento.</p>'}
+      return `<button class="nome ${classe(u)}" onclick="apriOperaio('${u.id}')">🟢 <b>${esc(u.nome)}</b><br><span class="small">${esc(t.cantiere)} dalle ${esc(t.ora)}</span></button>`}).join("") || '<p class="small">Nessuno presente al momento.</p>'}
     </div>`;
-    h+=`<div class="card"><h2>Operai e amministrazione (${tutti.length})</h2>
+    h+=`<div class="card"><h2>Tutti (${tutti.length})</h2>
     ${tutti.map(u=>{const ts=timbratureOggi(u.id);const t=ts[ts.length-1];
       const segno=!t?"⚪":(t.tipo==="entrata"?"🟢":"🔴");
       const info=!t?"non ha timbrato":(t.tipo==="entrata"?esc(t.cantiere)+" dalle "+esc(t.ora):"uscito alle "+esc(t.ora));
-      return `<button class="nome ${u.ruolo==="amministrazione"?"rosa":""}" onclick="apriOperaio('${u.id}')">${segno} <b>${esc(u.nome)}</b><br><span class="small">${info}</span></button>`}).join("")}
+      return `<button class="nome ${classe(u)}" onclick="apriOperaio('${u.id}')">${segno} <b>${esc(u.nome)}</b><br><span class="small">${info}</span></button>`}).join("")}
     </div>`;
     h+=`<div class="card"><h2>Da approvare (${inAttesa.length})</h2>
     ${inAttesa.map(r=>`<div class="riga"><b>${esc(r.nome)}</b> - ${esc(r.tipo)} ${esc(r.data)}<br>${esc(r.testo)}<br>
