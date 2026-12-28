@@ -88,6 +88,7 @@ function meseOra(){return oggi().slice(0,7)}
 function ora(){const d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
 function apriOperaio(id){selezionato=id;schedaTipo=null;schedaOra=null;schedaCantiere=null;render()}
 function isCapo(u){return u && ["admin","amministrazione","geometra"].includes(u.ruolo)}
+function nomeRuolo(r){return r==="geometra"?"titolare":r}
 function dipendenti(){
   const ordine={admin:0,amministrazione:1,geometra:2,operaio:3};
   return [...utenti].sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
@@ -201,7 +202,7 @@ function render(){
   const app=document.getElementById("app");
   const salvato=localStorage.getItem("sama_codice");
   if(!io && salvato) io=utenti.find(u=>u.codice===salvato)||null;
-  document.getElementById("chi").textContent = io ? io.nome+" ("+io.ruolo+")" : "";
+  document.getElementById("chi").textContent = io ? io.nome+" ("+nomeRuolo(io.ruolo)+")" : "";
   if(utenti.length===0){
     app.innerHTML=`<div class="card"><h2>Prima configurazione</h2>
     <p>Crea il tuo accesso da amministratore.</p>
@@ -303,19 +304,19 @@ function render(){
     h+=`<div class="card"><h2>Gestione persone</h2>
       <div class="legenda">
         <span class="pallino" style="background:#f5a400"></span>Admin
-        <span class="pallino" style="background:#222"></span>Geometri
+        <span class="pallino" style="background:#222"></span>Titolare
         <span class="pallino" style="background:#ff8fbf"></span>Amministrazione
         <span class="pallino" style="background:#d33"></span>Operai
       </div>
-      <p class="small">Si vedono solo i codici degli operai. I codici di admin, amministrazione e geometra sono nascosti.</p>
+      <p class="small">Si vedono solo i codici degli operai. I codici di admin, amministrazione e titolare sono nascosti.</p>
       <input id="unome" placeholder="Nome e cognome">
       <input id="ucodice" placeholder="Codice personale" inputmode="numeric">
       <select id="uruolo"><option value="operaio">Operaio</option>
-      <option value="geometra">Geometra</option>
+      <option value="geometra">Titolare</option>
       <option value="amministrazione">Amministrazione</option>
       <option value="admin">Admin</option></select>
       <button onclick="aggiungiUtente()">Aggiungi persona</button>
-      ${persone.map(u=>`<div class="persona ${esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(u.ruolo)} - ${u.ruolo==="operaio" ? "codice "+esc(u.codice) : "🔒 codice nascosto"}<br>
+      ${persone.map(u=>`<div class="persona ${esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(nomeRuolo(u.ruolo))} - ${u.ruolo==="operaio" ? "codice "+esc(u.codice) : "🔒 codice nascosto"}<br>
         <button class="piccolo grigio" onclick="modificaPersona('${u.id}')">✏️ Modifica</button>
         ${u.id!==io.id?`<button class="piccolo rosso" onclick="cancellaPersona('${u.id}')">🗑️ Cancella</button>`:""}
       </div>`).join("")}
@@ -426,10 +427,12 @@ async function modificaPersona(id){
     codice=codice.trim();
     if(utenti.some(x=>x.id!==id && x.codice===codice)) return alert("Codice gia usato da un'altra persona");
   }
-  const ruolo=prompt("Ruolo: operaio, geometra, amministrazione, admin",u.ruolo);
+  let ruolo=prompt("Ruolo: operaio, titolare, amministrazione, admin",nomeRuolo(u.ruolo));
   if(ruolo===null) return;
-  if(!["operaio","geometra","amministrazione","admin"].includes(ruolo.trim())) return alert("Ruolo non valido");
-  await db.collection("utenti").doc(id).update({nome:nome.trim(),codice:codice,ruolo:ruolo.trim()});
+  ruolo=ruolo.trim().toLowerCase();
+  if(ruolo==="titolare") ruolo="geometra";
+  if(!["operaio","geometra","amministrazione","admin"].includes(ruolo)) return alert("Ruolo non valido");
+  await db.collection("utenti").doc(id).update({nome:nome.trim(),codice:codice,ruolo:ruolo});
   if(id===io.id) localStorage.setItem("sama_codice",codice);
 }
 async function cancellaPersona(id){
