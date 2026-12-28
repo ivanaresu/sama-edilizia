@@ -27,7 +27,7 @@ button.nome .small{color:#a55}
 .due button{flex:1;font-size:20px;padding:18px 6px;opacity:.35}
 .due button.attivo{opacity:1;outline:3px solid #222}
 input[type=time]{font-size:34px;font-weight:bold;text-align:center;padding:14px;background:#fff8e6;border:2px solid #f5a400}
-input[type=date]{font-size:20px;text-align:center}
+input[type=date],input[type=month]{font-size:20px;text-align:center}
 label{font-size:14px;color:#666;font-weight:bold}
 .riga{border-bottom:1px solid #eee;padding:10px 0}
 .persona{border-radius:10px;padding:12px;margin:8px 0;font-size:17px}
@@ -65,6 +65,7 @@ let selezionato=null;
 let schedaTipo=null, schedaOra=null, schedaCantiere=null;
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 function oggi(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function meseOra(){return oggi().slice(0,7)}
 function ora(){const d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
 function apriOperaio(id){selezionato=id;schedaTipo=null;schedaOra=null;schedaCantiere=null;render()}
 function giaIcona(){return window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone===true}
@@ -84,8 +85,8 @@ firebase.auth().signInAnonymously().then(()=>{
     if(io){const aggiornato=utenti.find(u=>u.id===io.id); if(aggiornato) io=aggiornato;}
     render()});
   db.collection("cantieri").onSnapshot(s=>{cantieri=s.docs.map(d=>({id:d.id,...d.data()}));render()});
-  db.collection("timbrature").orderBy("creato","desc").limit(500).onSnapshot(s=>{timbrature=s.docs.map(d=>({id:d.id,...d.data()}));render()});
-  db.collection("richieste").orderBy("creato","desc").limit(300).onSnapshot(s=>{richieste=s.docs.map(d=>({id:d.id,...d.data()}));render()});
+  db.collection("timbrature").orderBy("creato","desc").limit(2000).onSnapshot(s=>{timbrature=s.docs.map(d=>({id:d.id,...d.data()}));render()});
+  db.collection("richieste").orderBy("creato","desc").limit(1000).onSnapshot(s=>{richieste=s.docs.map(d=>({id:d.id,...d.data()}));render()});
 }).catch(e=>{document.getElementById("app").innerHTML="Errore di collegamento: "+esc(e.message)});
 function puoApprovare(r){
   if(io.ruolo==="admin") return true;
@@ -216,6 +217,13 @@ function render(){
   if(io.ruolo==="admin" || io.ruolo==="amministrazione"){
     const operai=utenti.filter(u=>u.ruolo==="operaio")
       .sort((a,b)=>a.nome.localeCompare(b.nome));
+    h+=`<div class="card"><h2>📧 Presenze del mese</h2>
+      <label>Mese</label>
+      <input id="mese" type="month" value="${meseOra()}">
+      <button class="verde" onclick="inviaExcel()">📧 Invia via mail (Excel allegato)</button>
+      <button class="grigio" onclick="scaricaExcel()">Scarica Excel</button>
+      <p class="small">Nel file: operaio, giorno, entrata, uscita, ore, cantiere, assenze con motivazione e totale ore del mese.</p>
+    </div>`;
     h+=`<div class="card"><h2>🕐 Inserisci timbratura a mano</h2>
       <label>Persona</label>
       <select id="mpersona">${operai.map(u=>`<option value="${u.id}">${esc(u.nome)}</option>`).join("") || '<option value="">Nessun operaio inserito</option>'}</select>
@@ -230,7 +238,6 @@ function render(){
       <button class="verde" onclick="inserisciManuale()">Inserisci timbratura</button>
     </div>`;
     h+=`<div class="card"><h2>Registro presenze</h2>
-      <button class="grigio" onclick="esporta()">Scarica registro CSV</button>
       ${timbrature.slice(0,50).map(t=>`<div class="riga">${esc(t.data)} ${esc(t.ora)} - <b>${esc(t.nome)}</b> ${esc(t.tipo)} - ${esc(t.cantiere)}${t.manuale?' <span class="badge">a mano</span>':''}</div>`).join("")}
     </div>`;
   }
@@ -382,12 +389,93 @@ async function cancellaCantiere(id){
   if(!confirm("Cancellare il cantiere \""+c.nome+"\"? Le timbrature gia fatte restano nel registro.")) return;
   await db.collection("cantieri").doc(id).delete();
 }
-function esporta(){
-  let csv="Data;Ora;Nome;Tipo;Cantiere;Manuale\n";
-  timbrature.forEach(t=>{csv+=[t.data,t.ora,t.nome,t.tipo,t.cantiere,t.manuale?"si":""].join(";")+"\n"});
+function minuti(orario){
+  const p=String(orario||"").split(":");
+  return (parseInt(p[0])||0)*60+(parseInt(p[1])||0);
+}
+function oreTesto(min){
+  return Math.floor(min/60)+":"+String(min%60).padStart(2,"0");
+}
+function dataIt(data){
+  const p=data.split("-");
+  return p[2]+"/"+p[1]+"/"+p[0];
+}
+function generaExcel(){
+  const mese=document.getElementById("mese").value||meseOra();
+  const operai=utenti.filter(u=>u.ruolo==="operaio")
+    .sort((a,b)=>a.nome.localeCompare(b.nome));
+  let righe="";
+  operai.forEach(u=>{
+    let totale=0;
+    const giorni={};
+    timbrature.filter(t=>t.utenteId===u.id && t.data && t.data.startsWith(mese))
+      .sort((a,b)=>(a.data+a.ora).localeCompare(b.data+b.ora))
+      .forEach(t=>{ (giorni[t.data]=giorni[t.data]||[]).push(t); });
+    const assenze=richieste.filter(r=>r.utenteId===u.id && r.stato==="approvata"
+      && (r.tipo==="assenza"||r.tipo==="malattia") && r.data && r.data.startsWith(mese));
+    const tutteDate=[...new Set([...Object.keys(giorni),...assenze.map(r=>r.data)])].sort();
+    if(tutteDate.length===0){
+      righe+=`<tr><td>${esc(u.nome)}</td><td colspan="6">Nessuna presenza nel mese</td></tr>`;
+    }
+    tutteDate.forEach(data=>{
+      const ts=giorni[data]||[];
+      const ass=assenze.filter(r=>r.data===data);
+      const motivazione=ass.map(r=>r.tipo+": "+r.testo).join(" | ");
+      if(ts.length===0){
+        righe+=`<tr><td>${esc(u.nome)}</td><td>${dataIt(data)}</td><td></td><td></td><td></td><td></td><td>ASSENTE - ${esc(motivazione)}</td></tr>`;
+        return;
+      }
+      let entrata=null;
+      ts.forEach((t,i)=>{
+        if(t.tipo==="entrata"){ entrata=t; }
+        if(t.tipo==="uscita" || i===ts.length-1){
+          const e=entrata||(t.tipo==="entrata"?t:null);
+          const uscita=t.tipo==="uscita"?t:null;
+          let ore="";
+          if(e&&uscita){ const m=minuti(uscita.ora)-minuti(e.ora); if(m>0){totale+=m; ore=oreTesto(m);} }
+          righe+=`<tr><td>${esc(u.nome)}</td><td>${dataIt(data)}</td><td>${e?esc(e.ora):""}</td><td>${uscita?esc(uscita.ora):"manca uscita"}</td><td>${ore}</td><td>${esc((e||t).cantiere)}</td><td>${esc(motivazione)}</td></tr>`;
+          entrata=null;
+        }
+      });
+    });
+    righe+=`<tr style="font-weight:bold;background:#ffe1a8"><td>${esc(u.nome)}</td><td colspan="3">TOTALE ORE MESE</td><td>${oreTesto(totale)}</td><td colspan="2"></td></tr>`;
+  });
+  const html=`<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"></head><body>
+  <h2>SA.MA Edilizia - Presenze ${mese}</h2>
+  <table border="1">
+  <tr style="background:#f5a400;font-weight:bold"><td>Operaio</td><td>Data</td><td>Entrata</td><td>Uscita</td><td>Ore</td><td>Cantiere</td><td>Assenza / Motivazione</td></tr>
+  ${righe}</table></body></html>`;
+  return {blob:new Blob(["\ufeff"+html],{type:"application/vnd.ms-excel"}),
+          nome:"presenze-sama-"+mese+".xls", mese:mese};
+}
+function scaricaExcel(){
+  const f=generaExcel();
   const a=document.createElement("a");
-  a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
-  a.download="presenze-sama.csv"; a.click();
+  a.href=URL.createObjectURL(f.blob);
+  a.download=f.nome; a.click();
+}
+async function inviaExcel(){
+  const f=generaExcel();
+  let email=localStorage.getItem("sama_email")||"";
+  if(!email){
+    email=prompt("La tua mail, dove ti mando le presenze:");
+    if(!email) return;
+    localStorage.setItem("sama_email",email.trim());
+    email=email.trim();
+  }
+  const file=new File([f.blob],f.nome,{type:"application/vnd.ms-excel"});
+  if(navigator.canShare && navigator.canShare({files:[file]})){
+    try{
+      await navigator.share({files:[file],
+        title:"Presenze SA.MA "+f.mese,
+        text:"Presenze del mese "+f.mese+" in allegato. Mandale a: "+email});
+      return;
+    }catch(e){ if(e.name==="AbortError") return; }
+  }
+  scaricaExcel();
+  location.href="mailto:"+encodeURIComponent(email)
+    +"?subject="+encodeURIComponent("Presenze SA.MA "+f.mese)
+    +"&body="+encodeURIComponent("In allegato le presenze del mese "+f.mese+". Il file Excel e stato scaricato sul telefono: allegalo a questa mail.");
 }
 </script>
 </body>
