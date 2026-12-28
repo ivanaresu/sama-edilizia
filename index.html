@@ -56,6 +56,7 @@ label{font-size:14px;color:#666;font-weight:bold}
 .passi{font-size:18px;line-height:1.7}
 .legenda{font-size:14px;line-height:1.9}
 .pallino{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;margin-right:6px}
+.materiale-riga{background:#fff8e6;border:2px solid #f5a400;border-radius:12px;padding:14px;margin:10px 0;font-size:19px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -79,6 +80,7 @@ let mostraPassi=false;
 let selezionato=null;
 let schedaTipo=null, schedaOra=null, schedaCantiere=null;
 let richiestaAperta=null;
+let mostraMaterialeOggi=false;
 const cantiereQr=new URLSearchParams(location.search).get("cantiere");
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 function oggi(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
@@ -165,15 +167,35 @@ function formRichiesta(){
     malattia:{titolo:"🤒 MALATTIA",testo:"Scrivi il numero di protocollo del certificato"},
     "104":{titolo:"♿ 104",testo:"Scrivi per chi e quante ore"},
     permesso:{titolo:"📋 PERMESSO",testo:"Scrivi il motivo e quante ore"},
-    materiale:{titolo:"🧱 MATERIALE",testo:"Scrivi cosa serve e per quale cantiere"}
+    materiale:{titolo:"🧱 MATERIALE",testo:"Scrivi cosa serve, per esempio 10 sacchi di cemento"}
   }[richiestaAperta];
+  const opzioni=cantieri.length
+    ? cantieri.map(c=>`<option ${c.nome===cantierePartenza()?"selected":""}>${esc(c.nome)}</option>`).join("")
+    : `<option>Sede</option>`;
   return `<div class="card"><h2>${info.titolo}</h2>
     <label>Giorno</label>
     <input id="rdata" type="date" value="${oggi()}">
+    ${richiestaAperta==="materiale"?`<label>Per quale cantiere</label><select id="rcantiere" style="font-size:20px;padding:16px">${opzioni}</select>`:""}
     <textarea id="rtesto" rows="3" placeholder="${info.testo}"></textarea>
     <button class="verde grande" onclick="inviaRichiesta()">✅ INVIA</button>
     <button class="grigio" onclick="richiestaAperta=null;render()">Annulla</button>
   </div>`;
+}
+function bloccoMaterialeOggi(){
+  const lista=richieste.filter(r=>r.tipo==="materiale" && r.data===oggi());
+  let h=`<div class="card">
+    <button class="materiale grande" onclick="mostraMaterialeOggi=!mostraMaterialeOggi;render()">🧱 MATERIALE RICHIESTO OGGI (${lista.length})</button>`;
+  if(mostraMaterialeOggi){
+    h+= lista.length ? lista.map(r=>`<div class="materiale-riga">
+      👷 <b>${esc(r.nome)}</b><br>
+      🧱 ${esc(r.testo)}<br>
+      📍 Cantiere: <b>${esc(r.cantiere||"non scritto")}</b><br>
+      <span class="badge">${esc(r.stato)}</span>
+      ${r.stato==="in attesa"?`<button class="verde" onclick="decidi('${r.id}','approvata')">Approva</button>
+      <button class="rosso" onclick="decidi('${r.id}','rifiutata')">Rifiuta</button>`:""}
+    </div>`).join("") : '<p class="small">Oggi nessuno ha richiesto materiale.</p>';
+  }
+  return h+`</div>`;
 }
 function render(){
   const app=document.getElementById("app");
@@ -227,9 +249,10 @@ function render(){
       <button class="permesso" onclick="richiestaAperta='permesso';render()">📋<br>PERMESSO</button>
     </div>
     <button class="materiale" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>
-    ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
+    ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)}${r.cantiere?" - "+esc(r.cantiere):""} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
   </div>`+formRichiesta();
   if(isCapo(io)){
+    h+=bloccoMaterialeOggi();
     const tutti=dipendenti();
     const presenti=tutti.filter(u=>{
       const ts=timbratureOggi(u.id);
@@ -248,7 +271,7 @@ function render(){
       return `<button class="nome ${classe(u)}" onclick="apriOperaio('${u.id}')">${segno} <b>${esc(u.nome)}</b><br><span class="small">${info}</span></button>`}).join("")}
     </div>`;
     h+=`<div class="card"><h2>Da approvare (${inAttesa.length})</h2>
-    ${inAttesa.map(r=>`<div class="riga"><b>${esc(r.nome)}</b> - ${esc(r.tipo)} ${esc(r.data)}<br>${esc(r.testo)}<br>
+    ${inAttesa.map(r=>`<div class="riga"><b>${esc(r.nome)}</b> - ${esc(r.tipo)} ${esc(r.data)}${r.cantiere?" - "+esc(r.cantiere):""}<br>${esc(r.testo)}<br>
       <button class="verde" onclick="decidi('${r.id}','approvata')">Approva</button>
       <button class="rosso" onclick="decidi('${r.id}','rifiutata')">Rifiuta</button></div>`).join("") || '<p class="small">Niente in attesa.</p>'}
     </div>`;
@@ -366,10 +389,12 @@ async function inserisciManuale(){
 async function inviaRichiesta(){
   const testo=document.getElementById("rtesto").value.trim();
   if(!testo) return alert("Scrivi due parole, per esempio il motivo o il protocollo");
+  const rc=document.getElementById("rcantiere");
   await db.collection("richieste").add({
     utenteId:io.id,nome:io.nome,
     tipo:richiestaAperta,
     data:document.getElementById("rdata").value,
+    cantiere:rc?rc.value:"",
     testo:testo,stato:"in attesa",
     creato:firebase.firestore.FieldValue.serverTimestamp()
   });
