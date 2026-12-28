@@ -1,3 +1,27 @@
+5
+Le notifiche di messaggi e chiamate sono disattivate. Attiva
+Archiviate
+11:40
+09:48
+09:19
+08:43
+06:38
+05:59
+05:52
+Ieri
+Ieri
+Ieri
+sabato
+sabato
+sabato
+venerdì
+venerdì
+venerdì
+venerdì
+Scarica WhatsApp per Android
+IA
+Oggi
+html
 <!DOCTYPE html>
 <html lang="it">
 <head>
@@ -99,12 +123,15 @@ function render(){
   const inAttesa=richieste.filter(r=>r.stato==="in attesa" && puoApprovare(r));
   const mieRichieste=richieste.filter(r=>r.utenteId===io.id);
   let h=bloccoInstalla();
+  if(io.ruolo==="operaio"){
   h+=`<div class="card"><h2>Timbratura di oggi</h2>
     <select id="cantiere">${opzioniCantieri}</select>
     <button class="${prossima==="entrata"?"verde":"rosso"}" onclick="timbra('${prossima}')">
     Timbra ${prossima.toUpperCase()} - ${ora()}</button>
     ${mieOggi.map(t=>`<div class="riga"><b>${esc(t.tipo)}</b> alle ${esc(t.ora)} - ${esc(t.cantiere)}</div>`).join("") || '<p class="small">Nessuna timbratura oggi.</p>'}
   </div>`;
+  }
+  if(io.ruolo==="operaio" || io.ruolo==="geometra"){
   h+=`<div class="card"><h2>Nuova richiesta</h2>
     <select id="rtipo"><option value="assenza">Assenza / ferie / permesso</option>
     <option value="malattia">Malattia</option>
@@ -115,6 +142,7 @@ function render(){
     <h3>Le mie richieste</h3>
     ${mieRichieste.map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("") || '<p class="small">Nessuna richiesta.</p>'}
   </div>`;
+  }
   if(io.ruolo!=="operaio"){
     const visti={};
     timbrature.filter(t=>t.data===oggi()).forEach(t=>{ if(!visti[t.utenteId]) visti[t.utenteId]=t; });
@@ -158,7 +186,7 @@ async function creaAdmin(){
   const nome=document.getElementById("nome").value.trim();
   const codice=document.getElementById("codice").value.trim();
   if(!nome||!codice) return alert("Scrivi nome e codice");
-  await db.collection("utenti").add({nome,codice,ruolo:"admin"});
+  await db.collection("utenti").add({nome:nome,codice:codice,ruolo:"admin"});
   localStorage.setItem("sama_codice",codice);
 }
 function entra(){
@@ -169,11 +197,11 @@ function entra(){
 }
 function esci(){io=null;localStorage.removeItem("sama_codice");render()}
 async function timbra(tipo){
-  await db.collection("timbrature").add({
-    utenteId:io.id,nome:io.nome,tipo:tipo,data:oggi(),ora:ora(),
+  const rec={utenteId:io.id,nome:io.nome,tipo:tipo,data:oggi(),
     cantiere:document.getElementById("cantiere").value,
-    creato:firebase.firestore.FieldValue.serverTimestamp()
-  });
+    creato:firebase.firestore.FieldValue.serverTimestamp()};
+  rec.ora=ora();
+  await db.collection("timbrature").add(rec);
   alert("Timbrata "+tipo+" alle "+ora());
 }
 async function inviaRichiesta(){
@@ -213,3 +241,7 @@ function esporta(){
 </script>
 </body>
 </html>
+11:40
+
+
+Cerca messaggi
