@@ -21,7 +21,8 @@ button.verde{background:#2e9e4f;color:#fff}
 button.rosso{background:#d33;color:#fff}
 button.installa{background:#222;color:#fff;font-size:19px;padding:16px}
 button.piccolo{width:auto;padding:8px 14px;font-size:15px;margin:4px 4px 4px 0}
-button.nome{background:#fff8e6;border:1px solid #f5a400;text-align:left;font-size:18px}
+button.nome{background:#ffecec;border:2px solid #d33;color:#a00;text-align:left;font-size:18px}
+button.nome .small{color:#a55}
 .due{display:flex;gap:10px}
 .due button{flex:1;font-size:20px;padding:18px 6px;opacity:.35}
 .due button.attivo{opacity:1;outline:3px solid #222}
@@ -29,10 +30,17 @@ input[type=time]{font-size:34px;font-weight:bold;text-align:center;padding:14px;
 input[type=date]{font-size:20px;text-align:center}
 label{font-size:14px;color:#666;font-weight:bold}
 .riga{border-bottom:1px solid #eee;padding:10px 0}
+.persona{border-radius:10px;padding:12px;margin:8px 0;font-size:17px}
+.persona.geometra{background:#222;color:#fff}
+.persona.amministrazione{background:#ffd6e7;color:#7a1145}
+.persona.operaio{background:#ffd6d6;color:#8f0000}
+.persona.admin{background:#ffe1a8;color:#5c3d00}
 .small{color:#666;font-size:14px}
-.badge{background:#ffe1a8;border-radius:12px;padding:2px 10px;font-size:13px}
+.badge{background:#ffe1a8;border-radius:12px;padding:2px 10px;font-size:13px;color:#222}
 .stato{font-size:20px;line-height:1.6;background:#fff8e6;border-radius:10px;padding:12px}
 .passi{font-size:18px;line-height:1.7}
+.legenda{font-size:14px;line-height:1.9}
+.pallino{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;margin-right:6px}
 </style>
 </head>
 <body>
@@ -72,7 +80,9 @@ function bloccoInstalla(){
   return `<div class="card"><button class="installa" onclick="mostraPassi=!mostraPassi;render()">📲 Metti l'icona sul telefono</button>${passi}</div>`;
 }
 firebase.auth().signInAnonymously().then(()=>{
-  db.collection("utenti").onSnapshot(s=>{utenti=s.docs.map(d=>({id:d.id,...d.data()}));render()});
+  db.collection("utenti").onSnapshot(s=>{utenti=s.docs.map(d=>({id:d.id,...d.data()}));
+    if(io){const aggiornato=utenti.find(u=>u.id===io.id); if(aggiornato) io=aggiornato;}
+    render()});
   db.collection("cantieri").onSnapshot(s=>{cantieri=s.docs.map(d=>({id:d.id,...d.data()}));render()});
   db.collection("timbrature").orderBy("creato","desc").limit(500).onSnapshot(s=>{timbrature=s.docs.map(d=>({id:d.id,...d.data()}));render()});
   db.collection("richieste").orderBy("creato","desc").limit(300).onSnapshot(s=>{richieste=s.docs.map(d=>({id:d.id,...d.data()}));render()});
@@ -225,7 +235,15 @@ function render(){
     </div>`;
   }
   if(io.ruolo==="admin"){
+    const ordine={admin:0,geometra:1,amministrazione:2,operaio:3};
+    const persone=[...utenti].sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
     h+=`<div class="card"><h2>Gestione persone</h2>
+      <div class="legenda">
+        <span class="pallino" style="background:#f5a400"></span>Admin
+        <span class="pallino" style="background:#222"></span>Geometri
+        <span class="pallino" style="background:#ff8fbf"></span>Amministrazione
+        <span class="pallino" style="background:#d33"></span>Operai
+      </div>
       <input id="unome" placeholder="Nome e cognome">
       <input id="ucodice" placeholder="Codice personale" inputmode="numeric">
       <select id="uruolo"><option value="operaio">Operaio</option>
@@ -233,7 +251,10 @@ function render(){
       <option value="amministrazione">Amministrazione</option>
       <option value="admin">Admin</option></select>
       <button onclick="aggiungiUtente()">Aggiungi persona</button>
-      ${utenti.map(u=>`<div class="riga">${esc(u.nome)} - ${esc(u.ruolo)} - codice ${esc(u.codice)}</div>`).join("")}
+      ${persone.map(u=>`<div class="persona ${esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(u.ruolo)} - codice ${esc(u.codice)}<br>
+        <button class="piccolo grigio" onclick="modificaPersona('${u.id}')">✏️ Modifica</button>
+        ${u.id!==io.id?`<button class="piccolo rosso" onclick="cancellaPersona('${u.id}')">🗑️ Cancella</button>`:""}
+      </div>`).join("")}
     </div>
     <div class="card"><h2>Cantieri</h2>
       <input id="cnome" placeholder="Nome cantiere">
@@ -319,6 +340,28 @@ async function aggiungiUtente(){
   if(!nome||!codice) return alert("Scrivi nome e codice");
   if(utenti.some(u=>u.codice===codice)) return alert("Codice gia usato da un'altra persona");
   await db.collection("utenti").add({nome:nome,codice:codice,ruolo:document.getElementById("uruolo").value});
+}
+async function modificaPersona(id){
+  const u=utenti.find(x=>x.id===id);
+  if(!u) return;
+  const nome=prompt("Nome e cognome:",u.nome);
+  if(nome===null) return;
+  if(!nome.trim()) return alert("Il nome non puo essere vuoto");
+  const codice=prompt("Codice personale:",u.codice);
+  if(codice===null) return;
+  if(!codice.trim()) return alert("Il codice non puo essere vuoto");
+  if(utenti.some(x=>x.id!==id && x.codice===codice.trim())) return alert("Codice gia usato da un'altra persona");
+  const ruolo=prompt("Ruolo: operaio, geometra, amministrazione, admin",u.ruolo);
+  if(ruolo===null) return;
+  if(!["operaio","geometra","amministrazione","admin"].includes(ruolo.trim())) return alert("Ruolo non valido");
+  await db.collection("utenti").doc(id).update({nome:nome.trim(),codice:codice.trim(),ruolo:ruolo.trim()});
+  if(id===io.id) localStorage.setItem("sama_codice",codice.trim());
+}
+async function cancellaPersona(id){
+  const u=utenti.find(x=>x.id===id);
+  if(!u) return;
+  if(!confirm("Cancellare "+u.nome+"? Le sue timbrature restano nel registro.")) return;
+  await db.collection("utenti").doc(id).delete();
 }
 async function aggiungiCantiere(){
   const nome=document.getElementById("cnome").value.trim();
