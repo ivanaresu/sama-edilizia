@@ -23,9 +23,17 @@ button.installa{background:#222;color:#fff;font-size:19px;padding:16px}
 button.piccolo{width:auto;padding:8px 14px;font-size:15px;margin:4px 4px 4px 0}
 button.nome{background:#ffecec;border:2px solid #d33;color:#a00;text-align:left;font-size:18px}
 button.nome .small{color:#a55}
+button.grande{font-size:26px;padding:24px 6px;border-radius:14px}
+button.malattia{background:#ff7a00;color:#fff}
+button.cent04{background:#7b2fbf;color:#fff}
+button.permesso{background:#1a6fd4;color:#fff}
+button.materiale{background:#555;color:#fff}
 .due{display:flex;gap:10px}
-.due button{flex:1;font-size:20px;padding:18px 6px;opacity:.35}
+.due button{flex:1}
+.due button.scelta{font-size:20px;padding:18px 6px;opacity:.35}
 .due button.attivo{opacity:1;outline:3px solid #222}
+.tre{display:flex;gap:10px}
+.tre button{flex:1;font-size:19px;padding:20px 4px;border-radius:14px}
 input[type=time]{font-size:34px;font-weight:bold;text-align:center;padding:14px;background:#fff8e6;border:2px solid #f5a400}
 input[type=date],input[type=month]{font-size:20px;text-align:center}
 label{font-size:14px;color:#666;font-weight:bold}
@@ -38,6 +46,7 @@ label{font-size:14px;color:#666;font-weight:bold}
 .small{color:#666;font-size:14px}
 .badge{background:#ffe1a8;border-radius:12px;padding:2px 10px;font-size:13px;color:#222}
 .stato{font-size:20px;line-height:1.6;background:#fff8e6;border-radius:10px;padding:12px}
+.qrbanner{font-size:20px;text-align:center;background:#e6f4ea;border:2px solid #2e9e4f;border-radius:12px;padding:14px;margin-bottom:12px}
 .passi{font-size:18px;line-height:1.7}
 .legenda{font-size:14px;line-height:1.9}
 .pallino{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;margin-right:6px}
@@ -63,6 +72,8 @@ let utenti=[], cantieri=[], timbrature=[], richieste=[], io=null;
 let mostraPassi=false;
 let selezionato=null;
 let schedaTipo=null, schedaOra=null, schedaCantiere=null;
+let richiestaAperta=null;
+const cantiereQr=new URLSearchParams(location.search).get("cantiere");
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 function oggi(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
 function meseOra(){return oggi().slice(0,7)}
@@ -91,7 +102,7 @@ firebase.auth().signInAnonymously().then(()=>{
 function puoApprovare(r){
   if(io.ruolo==="admin") return true;
   if(io.ruolo==="geometra") return r.tipo==="materiale";
-  if(io.ruolo==="amministrazione") return r.tipo==="assenza" || r.tipo==="malattia";
+  if(io.ruolo==="amministrazione") return ["assenza","malattia","permesso","104"].includes(r.tipo);
   return false;
 }
 function timbratureOggi(id){
@@ -118,8 +129,8 @@ function schedaOperaio(u){
     const opzioni=cantieri.length?cantieri.map(c=>c.nome):["Sede"];
     timbraHtml=`<h3>Timbra per lui</h3>
     <div class="due">
-      <button class="verde ${schedaTipo==="entrata"?"attivo":""}" onclick="schedaTipo='entrata';render()">🟢 ENTRATA</button>
-      <button class="rosso ${schedaTipo==="uscita"?"attivo":""}" onclick="schedaTipo='uscita';render()">🔴 USCITA</button>
+      <button class="scelta verde ${schedaTipo==="entrata"?"attivo":""}" onclick="schedaTipo='entrata';render()">🟢 ENTRATA</button>
+      <button class="scelta rosso ${schedaTipo==="uscita"?"attivo":""}" onclick="schedaTipo='uscita';render()">🔴 USCITA</button>
     </div>
     <label>Orario (tocca per aprire l'orologio)</label>
     <input id="sora" type="time" value="${schedaOra}" onchange="schedaOra=this.value">
@@ -137,6 +148,22 @@ function schedaOperaio(u){
     ${ts.map(t=>`<div class="riga">${t.tipo==="entrata"?"🟢":"🔴"} <b>${esc(t.tipo)}</b> alle <b>${esc(t.ora)}</b> - ${esc(t.cantiere)}${t.manuale?' <span class="badge">a mano</span>':''}</div>`).join("") || '<p class="small">Nessuna timbratura oggi.</p>'}
   </div>`;
 }
+function formRichiesta(){
+  if(!richiestaAperta) return "";
+  const info={
+    malattia:{titolo:"🤒 MALATTIA",testo:"Scrivi il numero di protocollo del certificato"},
+    "104":{titolo:"♿ 104",testo:"Scrivi per chi e quante ore"},
+    permesso:{titolo:"📋 PERMESSO",testo:"Scrivi il motivo e quante ore"},
+    materiale:{titolo:"🧱 MATERIALE",testo:"Scrivi cosa serve e per quale cantiere"}
+  }[richiestaAperta];
+  return `<div class="card"><h2>${info.titolo}</h2>
+    <label>Giorno</label>
+    <input id="rdata" type="date" value="${oggi()}">
+    <textarea id="rtesto" rows="3" placeholder="${info.testo}"></textarea>
+    <button class="verde grande" onclick="inviaRichiesta()">✅ INVIA</button>
+    <button class="grigio" onclick="richiestaAperta=null;render()">Annulla</button>
+  </div>`;
+}
 function render(){
   const app=document.getElementById("app");
   const salvato=localStorage.getItem("sama_codice");
@@ -151,7 +178,9 @@ function render(){
     return;
   }
   if(!io){
-    app.innerHTML=bloccoInstalla()+`<div class="card"><h2>Entra con il tuo codice</h2>
+    app.innerHTML=bloccoInstalla()
+      +(cantiereQr?`<div class="qrbanner">📷 Cantiere: <b>${esc(cantiereQr)}</b><br><span class="small">Metti il tuo codice per timbrare</span></div>`:"")
+      +`<div class="card"><h2>Entra con il tuo codice</h2>
     <input id="codice" placeholder="Codice personale" inputmode="numeric">
     <button onclick="entra()">Entra</button></div>`;
     return;
@@ -161,34 +190,40 @@ function render(){
     if(u){ app.innerHTML=schedaOperaio(u); return; }
     selezionato=null;
   }
-  const mieOggi=timbrature.filter(t=>t.utenteId===io.id && t.data===oggi());
-  const ultima=mieOggi[0];
-  const prossima = (!ultima || ultima.tipo==="uscita") ? "entrata" : "uscita";
+  const mieOggi=timbratureOggi(io.id);
   const opzioniCantieri = cantieri.length
-    ? cantieri.map(c=>`<option>${esc(c.nome)}</option>`).join("")
+    ? cantieri.map(c=>`<option ${c.nome===cantiereQr?"selected":""}>${esc(c.nome)}</option>`).join("")
     : `<option>Sede</option>`;
   const inAttesa=richieste.filter(r=>r.stato==="in attesa" && puoApprovare(r));
   const mieRichieste=richieste.filter(r=>r.utenteId===io.id);
   let h=bloccoInstalla();
   if(io.ruolo==="operaio"){
-  h+=`<div class="card"><h2>Timbratura di oggi</h2>
-    <select id="cantiere">${opzioniCantieri}</select>
-    <button class="${prossima==="entrata"?"verde":"rosso"}" onclick="timbra('${prossima}')">
-    Timbra ${prossima.toUpperCase()} - ${ora()}</button>
-    ${mieOggi.map(t=>`<div class="riga"><b>${esc(t.tipo)}</b> alle ${esc(t.ora)} - ${esc(t.cantiere)}</div>`).join("") || '<p class="small">Nessuna timbratura oggi.</p>'}
-  </div>`;
+  h+=`<div class="card">
+    ${cantiereQr?`<div class="qrbanner">📷 Cantiere: <b>${esc(cantiereQr)}</b></div>`:""}
+    <label>Cantiere</label>
+    <select id="cantiere" style="font-size:20px;padding:16px">${opzioniCantieri}</select>
+    <div class="due">
+      <button class="grande verde" onclick="timbra('entrata')">🟢<br>ENTRATA</button>
+      <button class="grande rosso" onclick="timbra('uscita')">🔴<br>USCITA</button>
+    </div>
+    <p style="text-align:center;font-size:20px">Ora: <b>${ora()}</b></p>
+    ${mieOggi.map(t=>`<div class="riga">${t.tipo==="entrata"?"🟢":"🔴"} <b>${esc(t.tipo)}</b> alle <b>${esc(t.ora)}</b> - ${esc(t.cantiere)}</div>`).join("") || '<p class="small">Oggi non hai ancora timbrato.</p>'}
+  </div>
+  <div class="card">
+    <div class="tre">
+      <button class="malattia" onclick="richiestaAperta='malattia';render()">🤒<br>MALATTIA</button>
+      <button class="cent04" onclick="richiestaAperta='104';render()">♿<br>104</button>
+      <button class="permesso" onclick="richiestaAperta='permesso';render()">📋<br>PERMESSO</button>
+    </div>
+    <button class="materiale" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>
+    ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
+  </div>`+formRichiesta();
   }
-  if(io.ruolo==="operaio" || io.ruolo==="geometra"){
-  h+=`<div class="card"><h2>Nuova richiesta</h2>
-    <select id="rtipo"><option value="assenza">Assenza / ferie / permesso</option>
-    <option value="malattia">Malattia</option>
-    <option value="materiale">Materiale</option></select>
-    <input id="rdata" type="date" value="${oggi()}">
-    <textarea id="rtesto" rows="3" placeholder="Scrivi qui: giorni, motivo, oppure lista materiale e cantiere. Per malattia scrivi il numero di protocollo."></textarea>
-    <button onclick="inviaRichiesta()">Invia richiesta</button>
-    <h3>Le mie richieste</h3>
-    ${mieRichieste.map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("") || '<p class="small">Nessuna richiesta.</p>'}
-  </div>`;
+  if(io.ruolo==="geometra"){
+  h+=`<div class="card">
+    <button class="materiale grande" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>
+    ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
+  </div>`+formRichiesta();
   }
   if(io.ruolo!=="operaio"){
     const operai=utenti.filter(u=>u.ruolo==="operaio")
@@ -267,6 +302,7 @@ function render(){
       <input id="cnome" placeholder="Nome cantiere">
       <button onclick="aggiungiCantiere()">Aggiungi cantiere</button>
       ${cantieri.map(c=>`<div class="riga"><b>${esc(c.nome)}</b><br>
+        <button class="piccolo" onclick="stampaQr('${c.id}')">📷 QR da stampare</button>
         <button class="piccolo grigio" onclick="modificaCantiere('${c.id}')">✏️ Modifica</button>
         <button class="piccolo rosso" onclick="cancellaCantiere('${c.id}')">🗑️ Cancella</button></div>`).join("")}
     </div>`;
@@ -289,12 +325,14 @@ function entra(){
 }
 function esci(){io=null;selezionato=null;localStorage.removeItem("sama_codice");render()}
 async function timbra(tipo){
+  const cantiere=document.getElementById("cantiere").value;
+  if(!confirm("Timbrare "+tipo.toUpperCase()+" alle "+ora()+" - "+cantiere+"?")) return;
   const rec={utenteId:io.id,nome:io.nome,tipo:tipo,data:oggi(),
-    cantiere:document.getElementById("cantiere").value,
+    cantiere:cantiere,viaQr:!!cantiereQr,
     creato:firebase.firestore.FieldValue.serverTimestamp()};
   rec.ora=ora();
   await db.collection("timbrature").add(rec);
-  alert("Timbrata "+tipo+" alle "+ora());
+  alert("✅ Timbrata "+tipo+" alle "+ora());
 }
 async function timbraPerLui(id){
   const persona=utenti.find(u=>u.id===id);
@@ -328,15 +366,17 @@ async function inserisciManuale(){
 }
 async function inviaRichiesta(){
   const testo=document.getElementById("rtesto").value.trim();
-  if(!testo) return alert("Scrivi la richiesta");
+  if(!testo) return alert("Scrivi due parole, per esempio il motivo o il protocollo");
   await db.collection("richieste").add({
     utenteId:io.id,nome:io.nome,
-    tipo:document.getElementById("rtipo").value,
+    tipo:richiestaAperta,
     data:document.getElementById("rdata").value,
     testo:testo,stato:"in attesa",
     creato:firebase.firestore.FieldValue.serverTimestamp()
   });
-  alert("Richiesta inviata");
+  richiestaAperta=null;
+  alert("✅ Richiesta inviata");
+  render();
 }
 async function decidi(id,stato){
   await db.collection("richieste").doc(id).update({stato:stato,decisoDa:io.nome});
@@ -389,6 +429,23 @@ async function cancellaCantiere(id){
   if(!confirm("Cancellare il cantiere \""+c.nome+"\"? Le timbrature gia fatte restano nel registro.")) return;
   await db.collection("cantieri").doc(id).delete();
 }
+function stampaQr(id){
+  const c=cantieri.find(x=>x.id===id);
+  if(!c) return;
+  const link=location.origin+location.pathname+"?cantiere="+encodeURIComponent(c.nome);
+  const qr="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data="+encodeURIComponent(link);
+  const w=window.open("","_blank");
+  w.document.write(`<html><head><title>QR ${esc(c.nome)}</title></head>
+  <body style="font-family:Arial;text-align:center;padding:30px">
+  <h1 style="background:#f5a400;padding:16px">SA.MA Edilizia</h1>
+  <h2 style="font-size:36px">${esc(c.nome)}</h2>
+  <p style="font-size:22px">Inquadra il QR code con il telefono<br>e timbra entrata o uscita</p>
+  <img src="${qr}" style="width:80%;max-width:500px">
+  <p>${esc(link)}</p>
+  <button onclick="window.print()" style="font-size:22px;padding:14px 30px">🖨️ Stampa</button>
+  </body></html>`);
+  w.document.close();
+}
 function minuti(orario){
   const p=String(orario||"").split(":");
   return (parseInt(p[0])||0)*60+(parseInt(p[1])||0);
@@ -412,7 +469,7 @@ function generaExcel(){
       .sort((a,b)=>(a.data+a.ora).localeCompare(b.data+b.ora))
       .forEach(t=>{ (giorni[t.data]=giorni[t.data]||[]).push(t); });
     const assenze=richieste.filter(r=>r.utenteId===u.id && r.stato==="approvata"
-      && (r.tipo==="assenza"||r.tipo==="malattia") && r.data && r.data.startsWith(mese));
+      && ["assenza","malattia","permesso","104"].includes(r.tipo) && r.data && r.data.startsWith(mese));
     const tutteDate=[...new Set([...Object.keys(giorni),...assenze.map(r=>r.data)])].sort();
     if(tutteDate.length===0){
       righe+=`<tr><td>${esc(u.nome)}</td><td colspan="6">Nessuna presenza nel mese</td></tr>`;
