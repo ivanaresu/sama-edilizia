@@ -101,7 +101,7 @@ function oggi(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth(
 function meseOra(){return oggi().slice(0,7)}
 function ora(){const d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
 function apriOperaio(id){selezionato=id;schedaTipo=null;schedaOra=null;schedaCantiere=null;render()}
-function isSara(u){return u && String(u.nome||"").trim().toLowerCase().startsWith("sara")}
+function isSara(u){if(!u)return false;var n=String(u.nome||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");return n.indexOf("sara")>=0}
 function isTitolare(u){return u && (u.ruolo==="geometra" || isSara(u))}
 function isCapo(u){return u && (["admin","amministrazione","geometra"].includes(u.ruolo) || isTitolare(u))}
 function vedeMateriale(){return io && (io.ruolo==="admin" || (io.ruolo==="geometra" && !isSara(io)))}
@@ -370,15 +370,22 @@ function render(){
       ${mieOggi.map(t=>`<div class="riga">${segnoTipo(t.tipo)} <b>${esc(t.tipo)}</b>${t.tipo==="assente"?"":" alle <b>"+esc(t.ora)+"</b>"+(senzaCantiere?"":" - "+esc(t.cantiere))}</div>`).join("") || '<p class="small">Oggi non hai ancora timbrato.</p>'}
     </div>`;
   }
-  h+=`<div class="card">
-    <div class="tre">
-      <button class="malattia" onclick="richiestaAperta='malattia';render()">🤒<br>MALATTIA</button>
-      <button class="cent04" onclick="richiestaAperta='104';render()">♿<br>104</button>
-      <button class="permesso" onclick="richiestaAperta='permesso';render()">📋<br>PERMESSO</button>
-    </div>
-    ${(io.ruolo==="operaio" || vedeMateriale()) ? `<button class="materiale" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>` : ""}
-    ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.dataInizio||r.data)}${r.dataFine&&r.dataFine!==(r.dataInizio||r.data)?" - "+esc(r.dataFine):""}${r.cantiere?" - "+esc(r.cantiere):""} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
-  </div>`+formRichiesta();
+  var isMaurizio = io.ruolo==="geometra" && !isSara(io);
+  if(!isSara(io)){
+    h+=`<div class="card">`;
+    if(!isMaurizio){
+      h+=`<div class="tre">
+        <button class="malattia" onclick="richiestaAperta='malattia';render()">🤒<br>MALATTIA</button>
+        <button class="cent04" onclick="richiestaAperta='104';render()">♿<br>104</button>
+        <button class="permesso" onclick="richiestaAperta='permesso';render()">📋<br>PERMESSO</button>
+      </div>`;
+    }
+    if(io.ruolo==="operaio" || vedeMateriale()){
+      h+=`<button class="materiale" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>`;
+    }
+    h+= mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.dataInizio||r.data)}${r.dataFine&&r.dataFine!==(r.dataInizio||r.data)?" - "+esc(r.dataFine):""}${r.cantiere?" - "+esc(r.cantiere):""} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("");
+    h+=`</div>`+formRichiesta();
+  }
   if(isCapo(io)){
     h+=bloccoMaterialeOggi();
     const tutti=dipendenti();
@@ -706,8 +713,8 @@ function generaExcel(){
       && ["assenza","malattia","permesso","104"].includes(r.tipo))
       .forEach(r=>{
         giorniTra(r.dataInizio||r.data, r.dataFine||r.data)
-          .filter(g=>g.startsWith(mese))
-          .forEach(g=>{ assenze.push(Object.assign({}, r, {data:g})); });
+          .filter(giorno=>giorno.startsWith(mese))
+          .forEach(function(giorno){ var copia=JSON.parse(JSON.stringify(r)); copia.data=giorno; assenze.push(copia); });
       });
     const tutteDate=Array.from(new Set(Object.keys(giorni).concat(assenze.map(r=>r.data)))).sort();
     if(tutteDate.length===0){
