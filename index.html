@@ -69,6 +69,12 @@ label{font-size:14px;color:#666;font-weight:bold}
 <header><h1>SA.MA Edilizia</h1><div id="chi"></div></header>
 <main id="app">Caricamento...</main>
 <div id="allarmi"></div>
+<script>
+window.onerror=function(msg){
+  var a=document.getElementById("app");
+  if(a) a.innerHTML='<div class="card"><h2>Errore</h2><p>'+msg+'</p><p>Fai una foto a questa schermata e mandamela.</p></div>';
+};
+</script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -105,7 +111,7 @@ function vedeCodice(u){return io && (io.ruolo==="admin" || u.ruolo==="operaio")}
 function segnoTipo(t){return t==="entrata"?"🟢":(t==="assente"?"🟣":"🔴")}
 function dipendenti(){
   const ordine=u=>u.ruolo==="admin"?0:(isTitolare(u)?1:(u.ruolo==="amministrazione"?2:3));
-  return [...utenti].sort((a,b)=>(ordine(a)-ordine(b))||a.nome.localeCompare(b.nome));
+  return utenti.slice().sort((a,b)=>(ordine(a)-ordine(b))||a.nome.localeCompare(b.nome));
 }
 function cantierePartenza(){
   if(cantiereQr) return cantiereQr;
@@ -125,12 +131,12 @@ function bloccoInstalla(){
   return `<div class="card"><button class="installa" onclick="mostraPassi=!mostraPassi;render()">📲 Metti l'icona sul telefono</button>${passi}</div>`;
 }
 firebase.auth().signInAnonymously().then(()=>{
-  db.collection("utenti").onSnapshot(s=>{utenti=s.docs.map(d=>({id:d.id,...d.data()}));
+  db.collection("utenti").onSnapshot(s=>{utenti=s.docs.map(d=>Object.assign({id:d.id},d.data()));
     if(io){const aggiornato=utenti.find(u=>u.id===io.id); if(aggiornato) io=aggiornato;}
     render()});
-  db.collection("cantieri").onSnapshot(s=>{cantieri=s.docs.map(d=>({id:d.id,...d.data()}));render()});
-  db.collection("timbrature").orderBy("creato","desc").limit(2000).onSnapshot(s=>{timbrature=s.docs.map(d=>({id:d.id,...d.data()}));render()});
-  db.collection("richieste").orderBy("creato","desc").limit(1000).onSnapshot(s=>{richieste=s.docs.map(d=>({id:d.id,...d.data()}));render()});
+  db.collection("cantieri").onSnapshot(s=>{cantieri=s.docs.map(d=>Object.assign({id:d.id},d.data()));render()});
+  db.collection("timbrature").orderBy("creato","desc").limit(2000).onSnapshot(s=>{timbrature=s.docs.map(d=>Object.assign({id:d.id},d.data()));render()});
+  db.collection("richieste").orderBy("creato","desc").limit(1000).onSnapshot(s=>{richieste=s.docs.map(d=>Object.assign({id:d.id},d.data()));render()});
 }).catch(e=>{document.getElementById("app").innerHTML="Errore di collegamento: "+esc(e.message)});
 setInterval(()=>{ if(io && isCapo(io)) mostraAllarmi(); },60000);
 function puoApprovare(r){ return isCapo(io) && (r.tipo!=="materiale" || vedeMateriale()); }
@@ -201,7 +207,7 @@ async function apriScanner(){
           try{ nome=new URL(testo).searchParams.get("cantiere")||testo; }catch(e){}
           chiudiScanner();
           const sel=document.getElementById("cantiere");
-          if(sel && [...sel.options].some(o=>o.value===nome)){
+          if(sel && Array.from(sel.options).some(o=>o.value===nome)){
             sel.value=nome;
             alert("📷 Cantiere: "+nome+"\nOra tocca ENTRATA o USCITA");
           }else{
@@ -227,7 +233,7 @@ function schedaOperaio(u){
   const ts=timbratureOggi(u.id);
   const ultima=ts[ts.length-1];
   const primaEntrata=ts.find(t=>t.tipo==="entrata");
-  const ultimaUscita=[...ts].reverse().find(t=>t.tipo==="uscita");
+  const ultimaUscita=ts.slice().reverse().find(t=>t.tipo==="uscita");
   if(!schedaTipo) schedaTipo=(!ultima||ultima.tipo!=="entrata")?"entrata":"uscita";
   if(!schedaOra) schedaOra=ora();
   if(!schedaCantiere) schedaCantiere=ultima?ultima.cantiere:(isCapo(u)?"Ufficio":(cantieri[0]?cantieri[0].nome:"Sede"));
@@ -701,9 +707,9 @@ function generaExcel(){
       .forEach(r=>{
         giorniTra(r.dataInizio||r.data, r.dataFine||r.data)
           .filter(g=>g.startsWith(mese))
-          .forEach(g=>assenze.push({...r,data:[STRIPPED]
+          .forEach(g=>{ assenze.push(Object.assign({}, r, {data:g})); });
       });
-    const tutteDate=[...new Set([...Object.keys(giorni),...assenze.map(r=>r.data)])].sort();
+    const tutteDate=Array.from(new Set(Object.keys(giorni).concat(assenze.map(r=>r.data)))).sort();
     if(tutteDate.length===0){
       righe+=`<tr><td>${esc(u.nome)}</td><td colspan="6">Nessuna presenza nel mese</td></tr>`;
     }
