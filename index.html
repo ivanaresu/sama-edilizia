@@ -135,7 +135,8 @@ function schedaOperaio(u){
   if(!schedaOra) schedaOra=ora();
   if(!schedaCantiere) schedaCantiere=ultima?ultima.cantiere:(isCapo(u)?"Ufficio":(cantieri[0]?cantieri[0].nome:"Sede"));
   let stato;
-  if(!ultima) stato=`⚪ <b>Non ha ancora timbrato oggi</b>`;
+  if(u.ruolo==="geometra") stato=`👑 <b>Titolare, non timbra</b>`;
+  else if(!ultima) stato=`⚪ <b>Non ha ancora timbrato oggi</b>`;
   else if(ultima.tipo==="assente") stato=`🟣 <b>ASSENTE oggi</b>`;
   else if(ultima.tipo==="entrata") stato=`🟢 <b>È in cantiere: ${esc(ultima.cantiere)}</b><br>Entrato alle <b>${esc(ultima.ora)}</b>`;
   else stato=`🔴 <b>È uscito</b> da ${esc(ultima.cantiere)} alle <b>${esc(ultima.ora)}</b>`;
@@ -143,8 +144,9 @@ function schedaOperaio(u){
   if(primaEntrata) riepilogo+=`<br>Prima entrata: <b>${esc(primaEntrata.ora)}</b> (${esc(primaEntrata.cantiere)})`;
   if(ultimaUscita) riepilogo+=`<br>Ultima uscita: <b>${esc(ultimaUscita.ora)}</b> (${esc(ultimaUscita.cantiere)})`;
   let timbraHtml="";
-  if(isCapo(io)){
+  if(isCapo(io) && u.ruolo!=="geometra"){
     const opzioni=cantieri.length?cantieri.map(c=>c.nome):["Sede"];
+    const senzaCantiere = u.ruolo==="amministrazione";
     timbraHtml=`<h3>Timbra per lui</h3>
     <div class="tre">
       <button class="scelta verde ${schedaTipo==="entrata"?"attivo":""}" onclick="schedaTipo='entrata';render()">🟢 ENTRATA</button>
@@ -154,10 +156,10 @@ function schedaOperaio(u){
     ${schedaTipo==="assente" ? `<p class="small">Segni ${esc(u.nome)} assente per oggi. Orario e cantiere non servono.</p>` : `
     <label>Orario (tocca per aprire l'orologio)</label>
     <input id="sora" type="time" value="${schedaOra}" onchange="schedaOra=this.value">
-    <label>Cantiere</label>
+    ${senzaCantiere ? "" : `<label>Cantiere</label>
     <select id="scantiere" onchange="schedaCantiere=this.value">
       ${opzioni.map(n=>`<option ${n===schedaCantiere?"selected":""}>${esc(n)}</option>`).join("")}
-    </select>`}
+    </select>`}`}
     <button onclick="timbraPerLui('${u.id}')">✅ Conferma ${schedaTipo}${schedaTipo==="assente"?"":" alle "+schedaOra}</button>`;
   }
   return `<div class="card"><button class="grigio" onclick="selezionato=null;render()">⬅️ Torna all'elenco</button>
@@ -237,19 +239,23 @@ function render(){
     : `<option>Sede</option>`;
   const inAttesa=richieste.filter(r=>r.stato==="in attesa" && puoApprovare(r));
   const mieRichieste=richieste.filter(r=>r.utenteId===io.id);
+  const senzaCantiere = io.ruolo==="amministrazione";
+  const nonTimbra = io.ruolo==="geometra";
   let h=bloccoInstalla();
+  if(!nonTimbra){
+    h+=`<div class="card">
+      ${cantiereQr && !senzaCantiere?`<div class="qrbanner">📷 Cantiere: <b>${esc(cantiereQr)}</b></div>`:""}
+      ${senzaCantiere ? "" : `<label>Dove sei</label>
+      <select id="cantiere" style="font-size:20px;padding:16px">${opzioniCantieri}</select>`}
+      <div class="due">
+        <button class="grande verde" onclick="timbra('entrata')">🟢<br>ENTRATA</button>
+        <button class="grande rosso" onclick="timbra('uscita')">🔴<br>USCITA</button>
+      </div>
+      <p style="text-align:center;font-size:20px">Ora: <b>${ora()}</b></p>
+      ${mieOggi.map(t=>`<div class="riga">${segnoTipo(t.tipo)} <b>${esc(t.tipo)}</b>${t.tipo==="assente"?"":" alle <b>"+esc(t.ora)+"</b>"+(senzaCantiere?"":" - "+esc(t.cantiere))}</div>`).join("") || '<p class="small">Oggi non hai ancora timbrato.</p>'}
+    </div>`;
+  }
   h+=`<div class="card">
-    ${cantiereQr?`<div class="qrbanner">📷 Cantiere: <b>${esc(cantiereQr)}</b></div>`:""}
-    <label>Dove sei</label>
-    <select id="cantiere" style="font-size:20px;padding:16px">${opzioniCantieri}</select>
-    <div class="due">
-      <button class="grande verde" onclick="timbra('entrata')">🟢<br>ENTRATA</button>
-      <button class="grande rosso" onclick="timbra('uscita')">🔴<br>USCITA</button>
-    </div>
-    <p style="text-align:center;font-size:20px">Ora: <b>${ora()}</b></p>
-    ${mieOggi.map(t=>`<div class="riga">${segnoTipo(t.tipo)} <b>${esc(t.tipo)}</b>${t.tipo==="assente"?"":" alle <b>"+esc(t.ora)+"</b> - "+esc(t.cantiere)}</div>`).join("") || '<p class="small">Oggi non hai ancora timbrato.</p>'}
-  </div>
-  <div class="card">
     <div class="tre">
       <button class="malattia" onclick="richiestaAperta='malattia';render()">🤒<br>MALATTIA</button>
       <button class="cent04" onclick="richiestaAperta='104';render()">♿<br>104</button>
@@ -273,8 +279,8 @@ function render(){
     </div>`;
     h+=`<div class="card"><h2>Tutti (${tutti.length})</h2>
     ${tutti.map(u=>{const ts=timbratureOggi(u.id);const t=ts[ts.length-1];
-      const segno=!t?"⚪":segnoTipo(t.tipo);
-      const info=!t?"non ha timbrato":(t.tipo==="assente"?"ASSENTE":(t.tipo==="entrata"?esc(t.cantiere)+" dalle "+esc(t.ora):"uscito alle "+esc(t.ora)));
+      const segno=u.ruolo==="geometra"?"👑":(!t?"⚪":segnoTipo(t.tipo));
+      const info=u.ruolo==="geometra"?"titolare, non timbra":(!t?"non ha timbrato":(t.tipo==="assente"?"ASSENTE":(t.tipo==="entrata"?esc(t.cantiere)+" dalle "+esc(t.ora):"uscito alle "+esc(t.ora))));
       return `<button class="nome ${classe(u)}" onclick="apriOperaio('${u.id}')">${segno} <b>${esc(u.nome)}</b><br><span class="small">${info}</span></button>`}).join("")}
     </div>`;
     h+=`<div class="card"><h2>Da approvare (${inAttesa.length})</h2>
@@ -291,7 +297,7 @@ function render(){
     </div>`;
     h+=`<div class="card"><h2>🕐 Inserisci timbratura a mano</h2>
       <label>Persona</label>
-      <select id="mpersona">${tutti.map(u=>`<option value="${u.id}">${esc(u.nome)}</option>`).join("") || '<option value="">Nessuno inserito</option>'}</select>
+      <select id="mpersona">${tutti.filter(u=>u.ruolo!=="geometra").map(u=>`<option value="${u.id}">${esc(u.nome)}</option>`).join("") || '<option value="">Nessuno inserito</option>'}</select>
       <label>Giorno</label>
       <input id="mdata" type="date" value="${oggi()}">
       <label>Tipo</label>
@@ -302,7 +308,7 @@ function render(){
       </select>
       <label>Orario (se assente non serve)</label>
       <input id="mora" type="time" value="${ora()}">
-      <label>Cantiere (se assente non serve)</label>
+      <label>Cantiere (se assente o amministrazione non serve)</label>
       <select id="mcantiere">${opzioniCantieri}</select>
       <button class="verde" onclick="inserisciManuale()">Inserisci</button>
     </div>`;
@@ -358,8 +364,9 @@ function entra(){
 }
 function esci(){io=null;selezionato=null;localStorage.removeItem("sama_codice");render()}
 async function timbra(tipo){
-  const cantiere=document.getElementById("cantiere").value;
-  if(!confirm("Timbrare "+tipo.toUpperCase()+" alle "+ora()+" - "+cantiere+"?")) return;
+  const senzaCantiere = io.ruolo==="amministrazione";
+  const cantiere = senzaCantiere ? "Ufficio" : document.getElementById("cantiere").value;
+  if(!confirm("Timbrare "+tipo.toUpperCase()+" alle "+ora()+(senzaCantiere?"":" - "+cantiere)+"?")) return;
   const rec={utenteId:io.id,nome:io.nome,tipo:tipo,data:oggi(),
     cantiere:cantiere,viaQr:!!cantiereQr,
     creato:firebase.firestore.FieldValue.serverTimestamp()};
@@ -382,8 +389,9 @@ async function timbraPerLui(id){
   }
   const orario=document.getElementById("sora").value;
   if(!orario) return alert("Scegli l'orario");
+  const sc=document.getElementById("scantiere");
   const rec={utenteId:persona.id,nome:persona.nome,tipo:schedaTipo,data:oggi(),
-    cantiere:document.getElementById("scantiere").value,
+    cantiere: persona.ruolo==="amministrazione" ? "Ufficio" : sc.value,
     manuale:true,inseritoDa:io.nome,
     creato:firebase.firestore.Timestamp.fromDate(new Date(oggi()+"T"+orario+":00"))};
   rec.ora=orario;
@@ -410,7 +418,7 @@ async function inserisciManuale(){
   const orario=document.getElementById("mora").value;
   if(!orario) return alert("Scegli l'orario");
   const rec={utenteId:persona.id,nome:persona.nome,tipo:tipo,data:data,
-    cantiere:document.getElementById("mcantiere").value,
+    cantiere: persona.ruolo==="amministrazione" ? "Ufficio" : document.getElementById("mcantiere").value,
     manuale:true,inseritoDa:io.nome,
     creato:firebase.firestore.Timestamp.fromDate(new Date(data+"T"+orario+":00"))};
   rec.ora=orario;
@@ -520,7 +528,7 @@ function dataIt(data){
 }
 function generaExcel(){
   const mese=document.getElementById("mese").value||meseOra();
-  const tutti=dipendenti();
+  const tutti=dipendenti().filter(u=>u.ruolo!=="geometra");
   let righe="";
   tutti.forEach(u=>{
     let totale=0;
