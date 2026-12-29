@@ -20,6 +20,7 @@ button.grigio{background:#ddd}
 button.verde{background:#2e9e4f;color:#fff}
 button.rosso{background:#d33;color:#fff}
 button.viola{background:#7b2fbf;color:#fff}
+button.nero{background:#222;color:#fff}
 button.installa{background:#222;color:#fff;font-size:19px;padding:16px}
 button.piccolo{width:auto;padding:8px 14px;font-size:15px;margin:4px 4px 4px 0}
 button.nome{background:#ffecec;border:2px solid #d33;color:#a00;text-align:left;font-size:18px}
@@ -58,11 +59,16 @@ label{font-size:14px;color:#666;font-weight:bold}
 .legenda{font-size:14px;line-height:1.9}
 .pallino{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;margin-right:6px}
 .materiale-riga{background:#fff8e6;border:2px solid #f5a400;border-radius:12px;padding:14px;margin:10px 0;font-size:19px;line-height:1.5}
+.allarme{position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:99;display:flex;align-items:center;justify-content:center;padding:16px}
+.allarme-box{background:#fff;border:5px solid #d33;border-radius:18px;padding:20px;max-width:520px;width:100%;font-size:20px;line-height:1.5;max-height:90vh;overflow:auto}
+.allarme-box h2{color:#d33;text-align:center;margin-top:0;font-size:30px}
+#videoQr{width:100%;border-radius:12px;background:#000}
 </style>
 </head>
 <body>
 <header><h1>SA.MA Edilizia</h1><div id="chi"></div></header>
 <main id="app">Caricamento...</main>
+<div id="allarmi"></div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -82,19 +88,24 @@ let selezionato=null;
 let schedaTipo=null, schedaOra=null, schedaCantiere=null;
 let richiestaAperta=null;
 let mostraMaterialeOggi=false;
+let scannerAperto=false, streamQr=null;
 const cantiereQr=new URLSearchParams(location.search).get("cantiere");
 function esc(s){return String(s||"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
 function oggi(){const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
 function meseOra(){return oggi().slice(0,7)}
 function ora(){const d=new Date();return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
 function apriOperaio(id){selezionato=id;schedaTipo=null;schedaOra=null;schedaCantiere=null;render()}
-function isCapo(u){return u && ["admin","amministrazione","geometra"].includes(u.ruolo)}
+function isSara(u){return u && String(u.nome||"").trim().toLowerCase().startsWith("sara")}
+function isTitolare(u){return u && (u.ruolo==="geometra" || isSara(u))}
+function isCapo(u){return u && (["admin","amministrazione","geometra"].includes(u.ruolo) || isTitolare(u))}
+function vedeMateriale(){return io && (io.ruolo==="admin" || (io.ruolo==="geometra" && !isSara(io)))}
 function nomeRuolo(r){return r==="geometra"?"titolare":r}
+function ruoloTesto(u){return isTitolare(u)?"titolare":nomeRuolo(u.ruolo)}
 function vedeCodice(u){return io && (io.ruolo==="admin" || u.ruolo==="operaio")}
 function segnoTipo(t){return t==="entrata"?"🟢":(t==="assente"?"🟣":"🔴")}
 function dipendenti(){
-  const ordine={admin:0,amministrazione:1,geometra:2,operaio:3};
-  return [...utenti].sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
+  const ordine=u=>u.ruolo==="admin"?0:(isTitolare(u)?1:(u.ruolo==="amministrazione"?2:3));
+  return [...utenti].sort((a,b)=>(ordine(a)-ordine(b))||a.nome.localeCompare(b.nome));
 }
 function cantierePartenza(){
   if(cantiereQr) return cantiereQr;
@@ -121,10 +132,96 @@ firebase.auth().signInAnonymously().then(()=>{
   db.collection("timbrature").orderBy("creato","desc").limit(2000).onSnapshot(s=>{timbrature=s.docs.map(d=>({id:d.id,...d.data()}));render()});
   db.collection("richieste").orderBy("creato","desc").limit(1000).onSnapshot(s=>{richieste=s.docs.map(d=>({id:d.id,...d.data()}));render()});
 }).catch(e=>{document.getElementById("app").innerHTML="Errore di collegamento: "+esc(e.message)});
-function puoApprovare(r){ return isCapo(io); }
+setInterval(()=>{ if(io && isCapo(io)) mostraAllarmi(); },60000);
+function puoApprovare(r){ return isCapo(io) && (r.tipo!=="materiale" || vedeMateriale()); }
 function timbratureOggi(id){
   return timbrature.filter(t=>t.utenteId===id && t.data===oggi())
     .sort((a,b)=>String(a.ora).localeCompare(String(b.ora)));
+}
+function malattieViste(){
+  try{return JSON.parse(localStorage.getItem("sama_malattie_viste")||"[]")}catch(e){return []}
+}
+function segnaMalattieViste(){
+  const ids=richieste.filter(r=>r.tipo==="malattia").map(r=>r.id);
+  localStorage.setItem("sama_malattie_viste",JSON.stringify(ids));
+  mostraAllarmi();
+}
+function segnaAllarme9Visto(){
+  localStorage.setItem("sama_allarme9",oggi());
+  mostraAllarmi();
+}
+function mostraAllarmi(){
+  const box=document.getElementById("allarmi");
+  if(!io || !isCapo(io)){ box.innerHTML=""; return; }
+  const viste=malattieViste();
+  const nuove=richieste.filter(r=>r.tipo==="malattia" && r.stato==="in attesa" && !viste.includes(r.id));
+  if(nuove.length){
+    box.innerHTML=`<div class="allarme"><div class="allarme-box">
+      <h2>🚨 MALATTIA 🚨</h2>
+      ${nuove.map(r=>`<div class="riga">🤒 <b>${esc(r.nome)}</b><br>
+        Dal <b>${esc(r.dataInizio||r.data)}</b> al <b>${esc(r.dataFine||r.data)}</b><br>
+        ${esc(r.testo)}</div>`).join("")}
+      <button class="rosso grande" onclick="segnaMalattieViste()">✅ HO VISTO</button>
+    </div></div>`;
+    return;
+  }
+  const adesso=new Date();
+  if(adesso.getHours()>=9 && localStorage.getItem("sama_allarme9")!==oggi()){
+    const mancanti=dipendenti().filter(u=>!isTitolare(u) && timbratureOggi(u.id).length===0);
+    if(mancanti.length){
+      box.innerHTML=`<div class="allarme"><div class="allarme-box">
+        <h2>⏰ SONO LE 9</h2>
+        <p>Non hanno ancora timbrato:</p>
+        ${mancanti.map(u=>`<div class="riga">⚪ <b>${esc(u.nome)}</b> (${esc(ruoloTesto(u))})</div>`).join("")}
+        <button class="rosso grande" onclick="segnaAllarme9Visto()">✅ HO VISTO</button>
+      </div></div>`;
+      return;
+    }
+  }
+  box.innerHTML="";
+}
+async function apriScanner(){
+  scannerAperto=true; render();
+  try{
+    streamQr=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+    const video=document.getElementById("videoQr");
+    video.srcObject=streamQr; await video.play();
+    if(!("BarcodeDetector" in window)){
+      alert("Su questo telefono l'inquadratura dentro l'app non va. Usa la fotocamera del telefono e inquadra il QR del cantiere.");
+      return;
+    }
+    const detector=new BarcodeDetector({formats:["qr_code"]});
+    const cerca=async()=>{
+      if(!scannerAperto) return;
+      try{
+        const codici=await detector.detect(video);
+        if(codici.length){
+          const testo=codici[0].rawValue;
+          let nome=testo;
+          try{ nome=new URL(testo).searchParams.get("cantiere")||testo; }catch(e){}
+          chiudiScanner();
+          const sel=document.getElementById("cantiere");
+          if(sel && [...sel.options].some(o=>o.value===nome)){
+            sel.value=nome;
+            alert("📷 Cantiere: "+nome+"\nOra tocca ENTRATA o USCITA");
+          }else{
+            location.href=location.pathname+"?cantiere="+encodeURIComponent(nome);
+          }
+          return;
+        }
+      }catch(e){}
+      requestAnimationFrame(cerca);
+    };
+    cerca();
+  }catch(e){
+    alert("Non riesco ad aprire la fotocamera. Dai il permesso alla fotocamera, oppure inquadra il QR con la fotocamera del telefono.");
+    scannerAperto=false; render();
+  }
+}
+function chiudiScanner(){
+  scannerAperto=false;
+  if(streamQr){ streamQr.getTracks().forEach(t=>t.stop()); streamQr=null; }
+  render();
 }
 function schedaOperaio(u){
   const ts=timbratureOggi(u.id);
@@ -135,7 +232,7 @@ function schedaOperaio(u){
   if(!schedaOra) schedaOra=ora();
   if(!schedaCantiere) schedaCantiere=ultima?ultima.cantiere:(isCapo(u)?"Ufficio":(cantieri[0]?cantieri[0].nome:"Sede"));
   let stato;
-  if(u.ruolo==="geometra") stato=`👑 <b>Titolare, non timbra</b>`;
+  if(isTitolare(u)) stato=`👑 <b>Titolare, non timbra</b>`;
   else if(!ultima) stato=`⚪ <b>Non ha ancora timbrato oggi</b>`;
   else if(ultima.tipo==="assente") stato=`🟣 <b>ASSENTE oggi</b>`;
   else if(ultima.tipo==="entrata") stato=`🟢 <b>È in cantiere: ${esc(ultima.cantiere)}</b><br>Entrato alle <b>${esc(ultima.ora)}</b>`;
@@ -144,7 +241,7 @@ function schedaOperaio(u){
   if(primaEntrata) riepilogo+=`<br>Prima entrata: <b>${esc(primaEntrata.ora)}</b> (${esc(primaEntrata.cantiere)})`;
   if(ultimaUscita) riepilogo+=`<br>Ultima uscita: <b>${esc(ultimaUscita.ora)}</b> (${esc(ultimaUscita.cantiere)})`;
   let timbraHtml="";
-  if(isCapo(io) && u.ruolo!=="geometra"){
+  if(isCapo(io) && !isTitolare(u)){
     const opzioni=cantieri.length?cantieri.map(c=>c.nome):["Sede"];
     const senzaCantiere = u.ruolo==="amministrazione";
     timbraHtml=`<h3>Timbra per lui</h3>
@@ -181,9 +278,17 @@ function formRichiesta(){
   const opzioni=cantieri.length
     ? cantieri.map(c=>`<option ${c.nome===cantierePartenza()?"selected":""}>${esc(c.nome)}</option>`).join("")
     : `<option>Sede</option>`;
+  const ieri=new Date(); ieri.setDate(ieri.getDate()-1);
+  const ieriTesto=ieri.getFullYear()+"-"+String(ieri.getMonth()+1).padStart(2,"0")+"-"+String(ieri.getDate()).padStart(2,"0");
   return `<div class="card"><h2>${info.titolo}</h2>
-    <label>Giorno</label>
+    ${richiestaAperta==="malattia" ? `
+    <p class="small">Se il certificato copre anche ieri, metti come inizio ieri.</p>
+    <label>Malattia dal giorno</label>
     <input id="rdata" type="date" value="${oggi()}">
+    <button class="grigio" onclick="document.getElementById('rdata').value='${ieriTesto}'">↩️ Copre anche ieri (${ieriTesto})</button>
+    <label>Malattia fino al giorno</label>
+    <input id="rdataFine" type="date" value="${oggi()}">`
+    : `<label>Giorno</label><input id="rdata" type="date" value="${oggi()}">`}
     ${richiestaAperta==="materiale"?`<label>Per quale cantiere</label><select id="rcantiere" style="font-size:20px;padding:16px">${opzioni}</select>`:""}
     <textarea id="rtesto" rows="3" placeholder="${info.testo}"></textarea>
     <button class="verde grande" onclick="inviaRichiesta()">✅ INVIA</button>
@@ -191,6 +296,7 @@ function formRichiesta(){
   </div>`;
 }
 function bloccoMaterialeOggi(){
+  if(!vedeMateriale()) return "";
   const lista=richieste.filter(r=>r.tipo==="materiale" && r.data===oggi());
   let h=`<div class="card">
     <button class="materiale grande" onclick="mostraMaterialeOggi=!mostraMaterialeOggi;render()">🧱 MATERIALE RICHIESTO OGGI (${lista.length})</button>`;
@@ -210,14 +316,14 @@ function render(){
   const app=document.getElementById("app");
   const salvato=localStorage.getItem("sama_codice");
   if(!io && salvato) io=utenti.find(u=>u.codice===salvato)||null;
-  document.getElementById("chi").textContent = io ? io.nome+" ("+nomeRuolo(io.ruolo)+")" : "";
+  document.getElementById("chi").textContent = io ? io.nome+" ("+ruoloTesto(io)+")" : "";
   if(utenti.length===0){
     app.innerHTML=`<div class="card"><h2>Prima configurazione</h2>
     <p>Crea il tuo accesso da amministratore.</p>
     <input id="nome" placeholder="Il tuo nome">
     <input id="codice" placeholder="Codice personale, es. 1234" inputmode="numeric">
     <button onclick="creaAdmin()">Crea amministratore</button></div>`;
-    return;
+    mostraAllarmi(); return;
   }
   if(!io){
     app.innerHTML=bloccoInstalla()
@@ -225,11 +331,11 @@ function render(){
       +`<div class="card"><h2>Entra con il tuo codice</h2>
     <input id="codice" placeholder="Codice personale" inputmode="numeric">
     <button onclick="entra()">Entra</button></div>`;
-    return;
+    mostraAllarmi(); return;
   }
   if(selezionato && io.ruolo!=="operaio"){
     const u=utenti.find(x=>x.id===selezionato);
-    if(u){ app.innerHTML=schedaOperaio(u); return; }
+    if(u){ app.innerHTML=schedaOperaio(u); mostraAllarmi(); return; }
     selezionato=null;
   }
   const mieOggi=timbratureOggi(io.id);
@@ -238,13 +344,16 @@ function render(){
     ? cantieri.map(c=>`<option ${c.nome===partenza?"selected":""}>${esc(c.nome)}</option>`).join("")
     : `<option>Sede</option>`;
   const inAttesa=richieste.filter(r=>r.stato==="in attesa" && puoApprovare(r));
-  const mieRichieste=richieste.filter(r=>r.utenteId===io.id);
-  const senzaCantiere = io.ruolo==="amministrazione";
-  const nonTimbra = io.ruolo==="geometra";
+  const mieRichieste=richieste.filter(r=>r.utenteId===io.id && (r.tipo!=="materiale" || io.ruolo==="operaio" || vedeMateriale()));
+  const senzaCantiere = io.ruolo==="amministrazione" && !isTitolare(io);
+  const nonTimbra = isTitolare(io);
   let h=bloccoInstalla();
   if(!nonTimbra){
     h+=`<div class="card">
       ${cantiereQr && !senzaCantiere?`<div class="qrbanner">📷 Cantiere: <b>${esc(cantiereQr)}</b></div>`:""}
+      ${io.ruolo==="operaio" ? (scannerAperto
+        ? `<video id="videoQr" playsinline></video><p style="text-align:center;font-size:19px">Inquadra il QR code del cantiere</p><button class="grigio" onclick="chiudiScanner()">Chiudi fotocamera</button>`
+        : `<button class="nero grande" onclick="apriScanner()">📷 INQUADRA QR CODE</button>`) : ""}
       ${senzaCantiere ? "" : `<label>Dove sei</label>
       <select id="cantiere" style="font-size:20px;padding:16px">${opzioniCantieri}</select>`}
       <div class="due">
@@ -261,8 +370,8 @@ function render(){
       <button class="cent04" onclick="richiestaAperta='104';render()">♿<br>104</button>
       <button class="permesso" onclick="richiestaAperta='permesso';render()">📋<br>PERMESSO</button>
     </div>
-    <button class="materiale" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>
-    ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.data)}${r.cantiere?" - "+esc(r.cantiere):""} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
+    ${(io.ruolo==="operaio" || vedeMateriale()) ? `<button class="materiale" onclick="richiestaAperta='materiale';render()">🧱 MATERIALE</button>` : ""}
+    ${mieRichieste.slice(0,5).map(r=>`<div class="riga"><b>${esc(r.tipo)}</b> ${esc(r.dataInizio||r.data)}${r.dataFine&&r.dataFine!==(r.dataInizio||r.data)?" - "+esc(r.dataFine):""}${r.cantiere?" - "+esc(r.cantiere):""} <span class="badge">${esc(r.stato)}</span><br>${esc(r.testo)}</div>`).join("")}
   </div>`+formRichiesta();
   if(isCapo(io)){
     h+=bloccoMaterialeOggi();
@@ -271,7 +380,7 @@ function render(){
       const ts=timbratureOggi(u.id);
       return ts.length && ts[ts.length-1].tipo==="entrata";
     });
-    const classe=u=>u.ruolo==="amministrazione"?"rosa":(u.ruolo==="admin"?"giallo":(u.ruolo==="geometra"?"nero":""));
+    const classe=u=>isTitolare(u)?"nero":(u.ruolo==="amministrazione"?"rosa":(u.ruolo==="admin"?"giallo":""));
     h+=`<div class="card"><h2>Presenti oggi (${presenti.length})</h2>
     <p class="small">Tocca un nome per vedere i dettagli.</p>
     ${presenti.map(u=>{const ts=timbratureOggi(u.id);const t=ts[ts.length-1];
@@ -279,12 +388,12 @@ function render(){
     </div>`;
     h+=`<div class="card"><h2>Tutti (${tutti.length})</h2>
     ${tutti.map(u=>{const ts=timbratureOggi(u.id);const t=ts[ts.length-1];
-      const segno=u.ruolo==="geometra"?"👑":(!t?"⚪":segnoTipo(t.tipo));
-      const info=u.ruolo==="geometra"?"titolare, non timbra":(!t?"non ha timbrato":(t.tipo==="assente"?"ASSENTE":(t.tipo==="entrata"?esc(t.cantiere)+" dalle "+esc(t.ora):"uscito alle "+esc(t.ora))));
+      const segno=isTitolare(u)?"👑":(!t?"⚪":segnoTipo(t.tipo));
+      const info=isTitolare(u)?"titolare, non timbra":(!t?"non ha timbrato":(t.tipo==="assente"?"ASSENTE":(t.tipo==="entrata"?esc(t.cantiere)+" dalle "+esc(t.ora):"uscito alle "+esc(t.ora))));
       return `<button class="nome ${classe(u)}" onclick="apriOperaio('${u.id}')">${segno} <b>${esc(u.nome)}</b><br><span class="small">${info}</span></button>`}).join("")}
     </div>`;
     h+=`<div class="card"><h2>Da approvare (${inAttesa.length})</h2>
-    ${inAttesa.map(r=>`<div class="riga"><b>${esc(r.nome)}</b> - ${esc(r.tipo)} ${esc(r.data)}${r.cantiere?" - "+esc(r.cantiere):""}<br>${esc(r.testo)}<br>
+    ${inAttesa.map(r=>`<div class="riga"><b>${esc(r.nome)}</b> - ${esc(r.tipo)} ${esc(r.dataInizio||r.data)}${r.dataFine&&r.dataFine!==(r.dataInizio||r.data)?" - "+esc(r.dataFine):""}${r.cantiere?" - "+esc(r.cantiere):""}<br>${esc(r.testo)}<br>
       <button class="verde" onclick="decidi('${r.id}','approvata')">Approva</button>
       <button class="rosso" onclick="decidi('${r.id}','rifiutata')">Rifiuta</button></div>`).join("") || '<p class="small">Niente in attesa.</p>'}
     </div>`;
@@ -297,7 +406,7 @@ function render(){
     </div>`;
     h+=`<div class="card"><h2>🕐 Inserisci timbratura a mano</h2>
       <label>Persona</label>
-      <select id="mpersona">${tutti.filter(u=>u.ruolo!=="geometra").map(u=>`<option value="${u.id}">${esc(u.nome)}</option>`).join("") || '<option value="">Nessuno inserito</option>'}</select>
+      <select id="mpersona">${tutti.filter(u=>!isTitolare(u)).map(u=>`<option value="${u.id}">${esc(u.nome)}</option>`).join("") || '<option value="">Nessuno inserito</option>'}</select>
       <label>Giorno</label>
       <input id="mdata" type="date" value="${oggi()}">
       <label>Tipo</label>
@@ -315,12 +424,11 @@ function render(){
     h+=`<div class="card"><h2>Registro presenze</h2>
       ${timbrature.slice(0,50).map(t=>`<div class="riga">${esc(t.data)}${t.tipo==="assente"?"":" "+esc(t.ora)} - <b>${esc(t.nome)}</b> ${segnoTipo(t.tipo)} ${esc(t.tipo)}${t.tipo==="assente"?"":" - "+esc(t.cantiere)}${t.manuale?' <span class="badge">a mano</span>':''}</div>`).join("")}
     </div>`;
-    const ordine={admin:0,geometra:1,amministrazione:2,operaio:3};
-    const persone=[...utenti].sort((a,b)=>(ordine[a.ruolo]-ordine[b.ruolo])||a.nome.localeCompare(b.nome));
+    const persone=dipendenti();
     h+=`<div class="card"><h2>Gestione persone</h2>
       <div class="legenda">
         <span class="pallino" style="background:#f5a400"></span>Admin
-        <span class="pallino" style="background:#222"></span>Titolare
+        <span class="pallino" style="background:#222"></span>Titolari
         <span class="pallino" style="background:#ff8fbf"></span>Amministrazione
         <span class="pallino" style="background:#d33"></span>Operai
       </div>
@@ -332,7 +440,7 @@ function render(){
       <option value="amministrazione">Amministrazione</option>
       <option value="admin">Admin</option></select>
       <button onclick="aggiungiUtente()">Aggiungi persona</button>
-      ${persone.map(u=>`<div class="persona ${esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(nomeRuolo(u.ruolo))} - ${vedeCodice(u) ? "codice "+esc(u.codice) : "🔒 codice nascosto"}<br>
+      ${persone.map(u=>`<div class="persona ${isTitolare(u)?"geometra":esc(u.ruolo)}"><b>${esc(u.nome)}</b> - ${esc(ruoloTesto(u))} - ${vedeCodice(u) ? "codice "+esc(u.codice) : "🔒 codice nascosto"}<br>
         <button class="piccolo grigio" onclick="modificaPersona('${u.id}')">✏️ Modifica</button>
         ${u.id!==io.id?`<button class="piccolo rosso" onclick="cancellaPersona('${u.id}')">🗑️ Cancella</button>`:""}
       </div>`).join("")}
@@ -348,6 +456,7 @@ function render(){
   }
   h+=`<button class="grigio" onclick="esci()">Esci</button>`;
   app.innerHTML=h;
+  mostraAllarmi();
 }
 async function creaAdmin(){
   const nome=document.getElementById("nome").value.trim();
@@ -429,10 +538,14 @@ async function inviaRichiesta(){
   const testo=document.getElementById("rtesto").value.trim();
   if(!testo) return alert("Scrivi due parole, per esempio il motivo o il protocollo");
   const rc=document.getElementById("rcantiere");
+  const inizio=document.getElementById("rdata").value;
+  const fineEl=document.getElementById("rdataFine");
+  const fine=fineEl?fineEl.value:inizio;
+  if(fine<inizio) return alert("La data di fine malattia e prima dell'inizio, controlla");
   await db.collection("richieste").add({
     utenteId:io.id,nome:io.nome,
     tipo:richiestaAperta,
-    data:document.getElementById("rdata").value,
+    data:inizio, dataInizio:inizio, dataFine:fine,
     cantiere:rc?rc.value:"",
     testo:testo,stato:"in attesa",
     creato:firebase.firestore.FieldValue.serverTimestamp()
@@ -441,8 +554,31 @@ async function inviaRichiesta(){
   alert("✅ Richiesta inviata");
   render();
 }
+function giorniTra(inizio,fine){
+  const giorni=[]; let d=new Date(inizio+"T00:00:00"); const f=new Date(fine+"T00:00:00");
+  while(d<=f && giorni.length<60){
+    giorni.push(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"));
+    d.setDate(d.getDate()+1);
+  }
+  return giorni;
+}
 async function decidi(id,stato){
+  const r=richieste.find(x=>x.id===id);
   await db.collection("richieste").doc(id).update({stato:stato,decisoDa:io.nome});
+  if(stato==="approvata" && r && r.tipo==="malattia"){
+    const giorni=giorniTra(r.dataInizio||r.data, r.dataFine||r.data);
+    for(const giorno of giorni){
+      const gia=timbrature.some(t=>t.utenteId===r.utenteId && t.data===giorno && t.tipo==="assente");
+      if(!gia){
+        await db.collection("timbrature").add({
+          utenteId:r.utenteId,nome:r.nome,tipo:"assente",data:giorno,
+          ora:"",cantiere:"",manuale:true,inseritoDa:io.nome,motivo:"malattia: "+r.testo,
+          creato:firebase.firestore.Timestamp.fromDate(new Date(giorno+"T00:00:00"))
+        });
+      }
+    }
+    alert("🤒 Malattia approvata: "+r.nome+" segnato assente dal "+(r.dataInizio||r.data)+" al "+(r.dataFine||r.data));
+  }
 }
 async function aggiungiUtente(){
   const nome=document.getElementById("unome").value.trim();
@@ -465,7 +601,7 @@ async function modificaPersona(id){
     codice=codice.trim();
     if(utenti.some(x=>x.id!==id && x.codice===codice)) return alert("Codice gia usato da un'altra persona");
   }
-  let ruolo=prompt("Ruolo: operaio, titolare, amministrazione, admin",nomeRuolo(u.ruolo));
+  let ruolo=prompt("Ruolo: operaio, titolare, amministrazione, admin",ruoloTesto(u));
   if(ruolo===null) return;
   ruolo=ruolo.trim().toLowerCase();
   if(ruolo==="titolare") ruolo="geometra";
@@ -502,16 +638,39 @@ function stampaQr(id){
   const c=cantieri.find(x=>x.id===id);
   if(!c) return;
   const link=location.origin+location.pathname+"?cantiere="+encodeURIComponent(c.nome);
-  const qr="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data="+encodeURIComponent(link);
+  const qr="https://api.qrserver.com/v1/create-qr-code/?size=900x900&margin=0&data="+encodeURIComponent(link);
   const w=window.open("","_blank");
-  w.document.write(`<html><head><title>QR ${esc(c.nome)}</title></head>
-  <body style="font-family:Arial;text-align:center;padding:30px">
-  <h1 style="background:#f5a400;padding:16px">SA.MA Edilizia</h1>
-  <h2 style="font-size:36px">${esc(c.nome)}</h2>
-  <p style="font-size:22px">Inquadra il QR code con il telefono<br>e timbra entrata o uscita</p>
-  <img src="${qr}" style="width:80%;max-width:500px">
-  <p>${esc(link)}</p>
-  <button onclick="window.print()" style="font-size:22px;padding:14px 30px">🖨️ Stampa</button>
+  w.document.write(`<html><head><title>QR ${esc(c.nome)}</title>
+  <style>
+    @page{size:A4;margin:10mm}
+    body{font-family:Arial,Helvetica,sans-serif;margin:0;color:#111}
+    .foglio{border:5px solid #111;border-radius:28px;padding:34px 30px 26px;text-align:center;box-sizing:border-box}
+    .ditta{font-size:52px;font-weight:900;letter-spacing:2px;margin:0}
+    .sotto{font-size:27px;font-weight:bold;letter-spacing:1px;margin:6px 0 22px}
+    .cantiere{display:inline-block;background:#111;color:#fff;font-size:46px;font-weight:900;
+      padding:14px 42px;border-radius:22px;text-transform:uppercase;margin-bottom:28px}
+    .qr{width:82%;max-width:560px;display:block;margin:0 auto 26px}
+    .apri{font-size:29px;font-weight:bold;line-height:1.35}
+    .apri span{color:#777}
+    .inquadra{font-size:29px;font-weight:bold;margin:12px 0 22px}
+    .nota{border-top:1px solid #ccc;padding-top:16px;font-size:19px;line-height:1.45;color:#222}
+    .stampa{font-size:22px;padding:14px 34px;margin-top:18px;cursor:pointer}
+    @media print{.stampa{display:none} .foglio{border-width:4px}}
+  </style></head>
+  <body>
+    <div class="foglio">
+      <p class="ditta">SA.MA EDILIZIA</p>
+      <p class="sotto">TIMBRATURA PRESENZE</p>
+      <div class="cantiere">${esc(c.nome)}</div>
+      <img class="qr" src="${qr}">
+      <div class="apri">Apri l'app SA.MA &rarr; <span>INQUADRA QR CODE</span></div>
+      <div class="inquadra">inquadra questo codice e timbra entrata o uscita</div>
+      <div class="nota"><b>Codice del cantiere.</b> Ogni timbratura viene registrata
+      con ora e cantiere e verificata dall'ufficio.<br>
+      Grazie della collaborazione: per timbrare basta inquadrare il codice qui,
+      al momento dell'arrivo e prima di andare via.</div>
+    </div>
+    <div style="text-align:center"><button class="stampa" onclick="window.print()">🖨️ Stampa</button></div>
   </body></html>`);
   w.document.close();
 }
@@ -528,7 +687,7 @@ function dataIt(data){
 }
 function generaExcel(){
   const mese=document.getElementById("mese").value||meseOra();
-  const tutti=dipendenti().filter(u=>u.ruolo!=="geometra");
+  const tutti=dipendenti().filter(u=>!isTitolare(u));
   let righe="";
   tutti.forEach(u=>{
     let totale=0;
@@ -536,17 +695,24 @@ function generaExcel(){
     timbrature.filter(t=>t.utenteId===u.id && t.data && t.data.startsWith(mese))
       .sort((a,b)=>(a.data+a.ora).localeCompare(b.data+b.ora))
       .forEach(t=>{ (giorni[t.data]=giorni[t.data]||[]).push(t); });
-    const assenze=richieste.filter(r=>r.utenteId===u.id && r.stato==="approvata"
-      && ["assenza","malattia","permesso","104"].includes(r.tipo) && r.data && r.data.startsWith(mese));
+    let assenze=[];
+    richieste.filter(r=>r.utenteId===u.id && r.stato==="approvata"
+      && ["assenza","malattia","permesso","104"].includes(r.tipo))
+      .forEach(r=>{
+        giorniTra(r.dataInizio||r.data, r.dataFine||r.data)
+          .filter(g=>g.startsWith(mese))
+          .forEach(g=>assenze.push({...r,data:[STRIPPED]
+      });
     const tutteDate=[...new Set([...Object.keys(giorni),...assenze.map(r=>r.data)])].sort();
     if(tutteDate.length===0){
       righe+=`<tr><td>${esc(u.nome)}</td><td colspan="6">Nessuna presenza nel mese</td></tr>`;
     }
     tutteDate.forEach(data=>{
       const ts=(giorni[data]||[]).filter(t=>t.tipo!=="assente");
-      const assenteManuale=(giorni[data]||[]).some(t=>t.tipo==="assente");
+      const assenteManuale=(giorni[data]||[]).find(t=>t.tipo==="assente");
       const ass=assenze.filter(r=>r.data===data);
       let motivazione=ass.map(r=>r.tipo+": "+r.testo).join(" | ");
+      if(!motivazione && assenteManuale && assenteManuale.motivo) motivazione=assenteManuale.motivo;
       if(assenteManuale && !motivazione) motivazione="assente";
       if(ts.length===0){
         righe+=`<tr><td>${esc(u.nome)}</td><td>${dataIt(data)}</td><td></td><td></td><td></td><td></td><td>ASSENTE${motivazione?" - "+esc(motivazione):""}</td></tr>`;
